@@ -6,7 +6,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 ROOT_FILES = ('.gitignore', 'install.sh', 'uninstall.sh', 'backup.sh', 'restore.sh',
-              'check-updates.sh', 'README.md', 'TESTING.md', 'VERSION', 'CHANGELOG.md',
+              'check-updates.sh', 'preflight.sh', 'README.md', 'TESTING.md', 'VERSION', 'CHANGELOG.md',
               'SECURITY.md', 'CONTRIBUTING.md', 'LICENSE')
 SUFFIXES = {'.sh', '.py', '.md', '.yml', '.yaml', '.svg'}
 

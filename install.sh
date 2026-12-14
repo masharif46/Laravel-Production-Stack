@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Laravel Production Stack v1.1.0 - fresh-host installer for AlmaLinux 10.3 / Laravel 13.
+# Laravel Production Stack v1.2.0 - fresh-host installer for AlmaLinux 10.3 / Laravel 13.
 # Traffic-first public-IP deployment; optional standard Cloudflare CDN/WAF.
 # No Zero Trust/Tunnel. Optional monitoring has cgroup v2 resource ceilings.
 # Review before running. Installs services, updates packages and changes firewall/SELinux policy.
@@ -10,7 +10,7 @@ umask 027
 export LC_ALL=C
 
 if [[ ${1:-} == --version && $# -eq 1 ]]; then
-    printf 'Laravel Production Stack v1.1.0\n'
+    printf 'Laravel Production Stack v1.2.0\n'
     exit 0
 fi
 
@@ -31,10 +31,15 @@ DB_USER=laravel
 ROOT_CNF=/root/.laravel-mysql-root.cnf
 STATE=/var/lib/laravel-installer
 LOG=/var/log/laravel-install.log
+# Capture explicit admin overrides before defaults are assigned, for --resume.
+declare -A resume_admin=()
+for key in FIREWALL_ZONE SSH_PORT SSH_ALLOW_CIDR TIMEZONE DISABLE_ZONE_FORWARD; do
+    if [[ -v $key ]]; then resume_admin[$key]=${!key}; fi
+done
 DOMAIN=${DOMAIN:-}
 TLS_EMAIL=${TLS_EMAIL:-}
-FIREWALL_ZONE=${FIREWALL_ZONE:-public}
-SSH_PORT=${SSH_PORT:-22}
+FIREWALL_ZONE=${FIREWALL_ZONE:-auto}
+SSH_PORT=${SSH_PORT:-}
 RUN_VALKEY_TESTS=${RUN_VALKEY_TESTS:-0}
 RATE_LIMIT_DRY_RUN=${RATE_LIMIT_DRY_RUN:-on}
 INSTALL_CROWDSEC=${INSTALL_CROWDSEC:-0}
@@ -51,6 +56,11 @@ FAST_STORAGE=${FAST_STORAGE:-1}
 ALLOW_HTTP_TEST=${ALLOW_HTTP_TEST:-0}
 AUTO_SECURITY_UPDATES=${AUTO_SECURITY_UPDATES:-0}
 DB_RUNTIME_LEAST_PRIVILEGE=${DB_RUNTIME_LEAST_PRIVILEGE:-1}
+TIMEZONE=${TIMEZONE:-}
+AUTO_REBOOT=${AUTO_REBOOT:-0}
+SELINUX_AVC_REVIEWED=${SELINUX_AVC_REVIEWED:-0}
+DISABLE_ZONE_FORWARD=${DISABLE_ZONE_FORWARD:-1}
+PREP_STATE=/var/lib/laravel-preflight
 BACKUP_UUID=''
 BACKUP_KEY=/root/.laravel-restic-password
 # The credential file is supplied by root, not a token passed on the command line.
@@ -58,8 +68,12 @@ BACKUP_KEY=/root/.laravel-restic-password
 
 usage() {
     cat <<'EOF'
-Laravel Production Stack v1.1.0 - fresh AlmaLinux 10.3 server installer (x86_64 or aarch64, 8 GB RAM minimum; tuned for 8 vCPU / 16 GB RAM).
+Laravel Production Stack v1.2.0 - fresh AlmaLinux 10.3 server installer (x86_64 or aarch64, 8 GB RAM minimum; tuned for 8 vCPU / 16 GB RAM).
+  sudo bash install.sh  # prompts for domain and email; direct HTTPS, no Cloudflare
   sudo env DOMAIN=example.com TLS_EMAIL=admin@example.com bash install.sh
+  sudo bash install.sh --resume  # resume preparation or continue after standalone preflight
+  bash preflight.sh --check  # read-only readiness report
+  sudo bash preflight.sh --prepare  # prepare host only, save settings
   bash install.sh --check-updates  # report upstream tags without installing
 Optional environment variables:
   TLS_EMAIL          Required for production. For isolated HTTP testing only,
@@ -72,8 +86,14 @@ Optional environment variables:
   AUTO_SECURITY_UPDATES 1 enables automatic distro security-advisory updates
                     daily (no automatic reboot); 0 (default) leaves manual.
                     Vendor packages may not publish security advisory metadata.
-  FIREWALL_ZONE      Active firewalld zone for the public interface (default: public).
-  SSH_PORT           SSH port to permit (default: 22). Set correctly before running.
+  FIREWALL_ZONE      Active web/SSH firewall zone (default: auto, existing default).
+  SSH_PORT           Detected from current SSH session or sshd; set if ambiguous.
+  TIMEZONE           Optional IANA timezone; empty preserves the server setting.
+  AUTO_REBOOT        1 allows automatic preparation reboots; default 0 prompts or pauses.
+                    Reconnect and use --resume after each required reboot.
+  DISABLE_ZONE_FORWARD 1 (default) disables forwarding in the selected zone.
+                    Set 0 for hosts that intentionally forward packets.
+  SELINUX_AVC_REVIEWED 1 only after reviewing/resolving relabel-related audit denials.
   RUN_VALKEY_TESTS   1 to run the upstream Valkey integration tests before installation.
   RATE_LIMIT_DRY_RUN on (default) records would-be rejections; off enforces limits.
   INSTALL_CROWDSEC  1 installs local CrowdSec detection (no blocking bouncer).
@@ -94,21 +114,54 @@ Optional environment variables:
   CLOUDFLARE_AOP_CA Absolute path to a DEDICATED zone/hostname AOP CA PEM.
                     Requires TLS_EMAIL, proxied DNS, matching AOP configured
                     in Cloudflare; never use the shared/global Cloudflare CA.
+Host prep installs/updates SELinux tools, Firewalld/nftables and Chrony, disables Cockpit,
+checks/mounts an existing /backup fstab entry, and enforces SELinux before app installation.
+Cloudflare is optional; HTTP-01 uses public ports 80/443 and working DNS.
 GoAccess, private reports and Laravel security scaffolding are always installed.
 This is not an upgrade or repair script. Take a VM snapshot first.
 EOF
 }
 if [[ ${1:-} == --help || ${1:-} == -h ]]; then usage; exit 0; fi
+PREPARE_ONLY=0
+RESUME=0
+if [[ ${1:-} == --prepare-only ]]; then PREPARE_ONLY=1; shift; fi
+if [[ ${1:-} == --resume && $# -eq 1 ]]; then RESUME=1; shift; fi
 [[ $# -eq 0 ]] || { usage; exit 2; }
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 step() { printf '\n[%s] %s\n' "$(date -Is)" "$*"; }
 [[ $EUID -eq 0 ]] || fail 'Run as root via sudo.'
+SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+# shellcheck source=tools/prepare-host.sh
+source "$SCRIPT_DIR/tools/prepare-host.sh"
+# Validate the OS before any host changes or interactive questions.
+# shellcheck disable=SC1091
+source /etc/os-release
+[[ ${ID:-} == almalinux && ${VERSION_ID:-} == 10.3 ]] || fail 'This script targets AlmaLinux 10.3 only.'
+[[ -d /run/systemd/system ]] || fail 'A booted systemd host is required.'
+if [[ $RESUME == 1 ]]; then
+    prep_load
+    for key in "${!resume_admin[@]}"; do printf -v "$key" '%s' "${resume_admin[$key]}"; done
+elif [[ -e $PREP_STATE || -L $PREP_STATE ]]; then
+    fail 'Preparation state exists. Use bash install.sh --resume; do not start over.'
+else
+    if [[ -t 0 && -z $DOMAIN ]]; then read -r -p 'Website hostname (e.g. example.com): ' DOMAIN; fi
+    if [[ -t 0 && -z $TLS_EMAIL && $ALLOW_HTTP_TEST != 1 ]]; then read -r -p 'Email for TLS certificate renewal notices: ' TLS_EMAIL; fi
+fi
+if [[ -z $SSH_PORT ]]; then
+    if [[ -n ${SSH_CONNECTION:-} ]]; then
+        read -r _ _ _ SSH_PORT <<< "$SSH_CONNECTION"
+    else
+        mapfile -t ssh_ports < <(sshd -T 2>/dev/null | awk '$1=="port"{print $2}' | sort -u)
+        if (( ${#ssh_ports[@]} == 1 )); then SSH_PORT=${ssh_ports[0]}; else fail 'Could not determine a single SSH port; set SSH_PORT explicitly (usually 22).'; fi
+    fi
+fi
 [[ -n $DOMAIN && ${#DOMAIN} -le 253 && $DOMAIN =~ ^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$ ]] || fail 'Set DOMAIN to a valid fully qualified hostname, without scheme, path, wildcard or port.'
 DOMAIN=${DOMAIN,,}
 [[ -z $TLS_EMAIL || $TLS_EMAIL =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]] || fail 'TLS_EMAIL is invalid.'
 [[ $FIREWALL_ZONE =~ ^[a-zA-Z0-9_-]+$ ]] || fail 'Invalid FIREWALL_ZONE.'
 [[ $SSH_PORT =~ ^[1-9][0-9]{0,4}$ ]] && (( SSH_PORT <= 65535 )) || fail 'Invalid SSH_PORT.'
-for setting in INSTALL_CROWDSEC CROWDSEC_SHARE INSTALL_MONITORING BACKUP_ENABLED FAST_STORAGE ALLOW_HTTP_TEST AUTO_SECURITY_UPDATES DB_RUNTIME_LEAST_PRIVILEGE; do
+[[ $SSH_PORT != 80 && $SSH_PORT != 443 ]] || fail 'SSH cannot share the web listener ports.'
+for setting in INSTALL_CROWDSEC CROWDSEC_SHARE INSTALL_MONITORING BACKUP_ENABLED FAST_STORAGE ALLOW_HTTP_TEST AUTO_SECURITY_UPDATES DB_RUNTIME_LEAST_PRIVILEGE AUTO_REBOOT SELINUX_AVC_REVIEWED DISABLE_ZONE_FORWARD; do
     [[ ${!setting} == 0 || ${!setting} == 1 ]] || fail "$setting must be 0 or 1."
 done
 [[ -n $TLS_EMAIL || $ALLOW_HTTP_TEST == 1 ]] || fail 'TLS_EMAIL required unless ALLOW_HTTP_TEST=1 (isolated test only).'
@@ -151,12 +204,7 @@ if [[ -n $CLOUDFLARE_AOP_CA ]]; then
     fi
 fi
 [[ $RUN_VALKEY_TESTS == 0 || $RUN_VALKEY_TESTS == 1 ]] || fail 'RUN_VALKEY_TESTS must be 0 or 1.'
-# shellcheck disable=SC1091
-source /etc/os-release
-[[ ${ID:-} == almalinux && ${VERSION_ID:-} == 10.3 ]] || fail 'This script targets AlmaLinux 10.3 only; install/upgrade the OS first.'
 [[ $(uname -m) == x86_64 || $(uname -m) == aarch64 ]] || fail 'Vendor repositories are targeted at x86_64/aarch64.'
-[[ -d /run/systemd/system ]] || fail 'A booted systemd host is required.'
-[[ $(getenforce) == Enforcing ]] || fail 'SELinux must be Enforcing before installation.'
 [[ -f /sys/fs/cgroup/cgroup.controllers ]] || fail 'A unified cgroup v2 hierarchy is required for resource limits.'
 for controller in cpu memory; do
     grep -qw "$controller" /sys/fs/cgroup/cgroup.controllers || fail "Missing cgroup controller: $controller"
@@ -177,7 +225,7 @@ for account in "$APP_USER" laravel-build valkey; do
 done
 ports=(80 443 3306 33060 6379 6380)
 if [[ $INSTALL_CROWDSEC == 1 ]]; then ports+=(8080 6060); fi
-if [[ $INSTALL_MONITORING == 1 ]]; then ports+=(3000 3100 9090 9096 12345); fi
+if [[ $INSTALL_MONITORING == 1 ]]; then ports+=(3000 3100 9096 12345); fi
 for port in "${ports[@]}"; do
     if ss -H -ltn "sport = :$port" | grep -q .; then fail "TCP port $port is in use."; fi
 done
@@ -221,7 +269,21 @@ if (( PHP_CHILDREN >= 12 )); then PHP_START=4; PHP_SPARE_MAX=8; fi
 if (( APP_RAM_MB >= 10000 && CPU_COUNT >= 8 )); then QUEUE_WORKERS=2; REDO_MB=2048; MYSQL_CONNECTIONS=100; fi
 IO_CAP=200; IO_MAX=400
 if [[ $FAST_STORAGE == 1 ]]; then IO_CAP=2000; IO_MAX=4000; fi
+# Lock root provisioning against concurrent invocations before any mount or OS changes.
+install -d -m 0700 /run/laravel-provision
+[[ ! -L /run/laravel-provision && $(stat -c '%u:%a' /run/laravel-provision) == 0:700 ]] || fail 'Untrusted installer lock directory.'
+exec 7>/run/laravel-provision/install.lock
+flock -n 7 || fail 'Another installer is running.'
+step 'Checking release files and embedded code (PHP lint repeats after PHP installation)'
+python3 -B "$SCRIPT_DIR/tools/checksums.py" --check
+bash "$SCRIPT_DIR/tests/smoke.sh"
+python3 -B "$SCRIPT_DIR/tests/validate_embedded.py" --allow-missing-php
+if [[ -n $TLS_EMAIL && -z $CF_DNS_CREDENTIALS ]]; then
+    getent ahosts "$DOMAIN" >/dev/null || fail 'Hostname does not resolve. Point public DNS at this server before using HTTP-01.'
+    printf 'Direct HTTP-01: DNS resolves; verify public A/AAAA and provider ingress TCP 80/443 before continuing.\n'
+fi
 if [[ $BACKUP_ENABLED == 1 ]]; then
+    prepare_backup_mount
     [[ -d /backup && ! -L /backup && $(stat -c %u /backup) == 0 ]] || fail 'Prepare a root-owned /backup mount; no formatting is performed.'
     (( (8#$(stat -c %a /backup) & 0022) == 0 )) || fail '/backup is group/world writable.'
     mountpoint -q /backup || fail '/backup is not mounted. Refusing to use the root disk.'
@@ -238,8 +300,18 @@ BUILD_JOBS=$(nproc)
 (( BUILD_JOBS >= 1 )) || BUILD_JOBS=1
 (( BUILD_JOBS <= 8 )) || BUILD_JOBS=8
 
+prepare_host
+[[ $(getenforce) == Enforcing ]] || fail 'Host preparation did not establish SELinux enforcing mode.'
+prep_phase ready
+if [[ $PREPARE_ONLY == 1 ]]; then
+    printf '\nPreflight preparation complete. No application packages or services were installed.\n'
+    printf 'Test a second SSH connection. To continue with saved website settings:\n  cd %q && bash install.sh --resume\n' "$SCRIPT_DIR"
+    exit 0
+fi
+# Preserve a partial application marker once the non-resumable provisioning phase starts.
 install -d -m 0700 "$STATE"
-( umask 077; printf '1\n' > "$STATE/version"; printf '1.1.0\n' > "$STATE/release"; printf '%s\n' "$DOMAIN" > "$STATE/domain" )
+( umask 077; printf '1\n' > "$STATE/version"; printf '1.2.0\n' > "$STATE/release"; printf '%s\n' "$DOMAIN" > "$STATE/domain" )
+prep_finish
 if [[ $BACKUP_ENABLED == 1 ]]; then ( umask 077; printf '%s\n' "$BACKUP_UUID" > "$STATE/backup-uuid" ); fi
 install -m 0600 /dev/null "$LOG"
 exec > >(tee -a "$LOG") 2>&1
@@ -250,8 +322,7 @@ fetch() { curl --proto '=https' --proto-redir '=https' -fSL --retry 3 --connect-
 new_password() { printf 'Aa1!%s' "$(openssl rand -hex 32)"; }
 app() { (cd "$APP_DIR" && runuser -u "$APP_USER" -- "$@"); }
 
-step 'Updating AlmaLinux and installing repositories and dependencies'
-dnf -y upgrade --refresh
+step 'Installing application repositories and dependencies'
 dnf -y install dnf-plugins-core ca-certificates curl gnupg2 openssl git unzip tar gzip \
     gcc gcc-c++ make openssl-devel systemd-devel tcl python3 acl \
     policycoreutils-python-utils firewalld chrony epel-release
@@ -309,6 +380,7 @@ dnf -y install "nginx-${NGINX_VERSION}" mysql-community-server \
 php -r 'exit(PHP_MAJOR_VERSION===8 && PHP_MINOR_VERSION===5 ? 0 : 1);' || fail 'Wrong PHP branch.'
 php -r 'foreach (["ctype","curl","dom","fileinfo","filter","hash","mbstring","openssl","pcre","PDO","pdo_mysql","session","tokenizer","xml","zip","intl","bcmath","gd","imagick","redis","Zend OPcache"] as $e) {if(!extension_loaded($e)){fwrite(STDERR,"Missing PHP extension: $e\n");exit(1);}}'
 [[ $(rpm -q --qf '%{VERSION}' mysql-community-server) == 8.4.* ]] || fail 'Wrong MySQL branch.'
+python3 -B "$SCRIPT_DIR/tests/validate_embedded.py"
 if [[ -n $TLS_EMAIL ]]; then dnf -y install certbot; fi
 if [[ -n $CF_DNS_CREDENTIALS ]]; then
     dnf -y install python3-certbot-dns-cloudflare
@@ -1100,28 +1172,19 @@ EOF
 fi
 nginx -t
 systemctl enable --now nginx
-# Preserve SSH before starting firewalld (important for a nonstandard SSH port).
-# Do not remove existing firewall rules. The operator must select the correct zone.
-if systemctl is-active --quiet firewalld; then
-    fw=(firewall-cmd --permanent)
+# Host preparation has already preserved SSH and enabled Firewalld. Only open
+# web services here; no database/Valkey/monitoring ports and no global reload.
+systemctl is-active --quiet firewalld || fail 'Firewalld is no longer active.'
+if [[ -n $TLS_EMAIL ]]; then
+    firewall-cmd --zone="$FIREWALL_ZONE" --add-service=http
+    firewall-cmd --zone="$FIREWALL_ZONE" --add-service=https
+    firewall-cmd --permanent --zone="$FIREWALL_ZONE" --add-service=http
+    firewall-cmd --permanent --zone="$FIREWALL_ZONE" --add-service=https
 else
-    fw=(firewall-offline-cmd)
+    printf 'HTTP-only test mode: not opening public web ports. Keep provider ingress blocked.\n'
 fi
-"${fw[@]}" --get-zones | tr ' ' '\n' | grep -Fxq "$FIREWALL_ZONE" || fail 'Firewalld zone not found.'
-if [[ -n $SSH_ALLOW_CIDR ]]; then
-    "${fw[@]}" --zone="$FIREWALL_ZONE" --add-rich-rule="rule family=\"$ssh_family\" source address=\"$SSH_ALLOW_CIDR\" port port=\"$SSH_PORT\" protocol=\"tcp\" accept"
-    printf 'SSH: source-specific rule added; verify and remove pre-existing broad SSH rules only after testing a second session.\n'
-elif [[ $SSH_PORT == 22 ]]; then
-    "${fw[@]}" --zone="$FIREWALL_ZONE" --add-service=ssh
-else
-    "${fw[@]}" --zone="$FIREWALL_ZONE" --add-port="$SSH_PORT/tcp"
-fi
-"${fw[@]}" --zone="$FIREWALL_ZONE" --add-service=http
-"${fw[@]}" --zone="$FIREWALL_ZONE" --add-service=https
-# No firewall openings are added for MySQL or Valkey.
-systemctl enable --now firewalld
-firewall-cmd --reload
-# Confirm the separate origin guard survived the firewalld reload; reapply if not.
+firewall-cmd --check-config
+# Confirm the separate origin guard remains active; reapply if not.
 if [[ $CLOUDFLARE_ONLY == 1 ]]; then
     nft list table inet laravel_origin >/dev/null 2>&1 || /usr/local/sbin/laravel-origin-firewall
     nft list table inet laravel_origin >/dev/null || fail 'Missing origin firewall table.'
@@ -1272,6 +1335,9 @@ if (( QUEUE_WORKERS == 2 )); then
 fi
 
 step 'Final service, version, web and network checks'
+[[ $(getenforce) == Enforcing ]] || fail 'SELinux is no longer enforcing.'
+systemctl is-active --quiet firewalld || fail 'Firewalld is inactive.'
+systemctl is-active --quiet chronyd || fail 'Chrony is inactive.'
 for svc in nginx php-fpm mysqld valkey@durable valkey@cache laravel-queue laravel-scheduler.timer; do
     systemctl is-active --quiet "$svc" || fail "Inactive: $svc"
 done
@@ -2007,7 +2073,7 @@ umask 077
 export LC_ALL=C GOMAXPROCS=2 GOMEMLIMIT=512MiB
 
 if [[ ${1:-} == --version && $# -eq 1 ]]; then
-    printf 'Laravel Production Stack v1.1.0\n'
+    printf 'Laravel Production Stack v1.2.0\n'
     exit 0
 fi
 STATE=/var/lib/laravel-installer
@@ -2131,7 +2197,7 @@ umask 077
 export LC_ALL=C GOMAXPROCS=2 GOMEMLIMIT=512MiB
 
 if [[ ${1:-} == --version && $# -eq 1 ]]; then
-    printf 'Laravel Production Stack v1.1.0\n'
+    printf 'Laravel Production Stack v1.2.0\n'
     exit 0
 fi
 repo=/backup/laravel-restic
@@ -2335,7 +2401,7 @@ Laravel named limiters and Turnstile middleware are installed, but must be appli
 on actual application routes/forms. See README.md for integration instructions.
 Matomo, Google Search Console and Cloudflare dashboard settings are external setup.
 No Zero Trust or cloudflared/Tunnel is installed. Verify provider-level firewall,
-SSH access and actual Cloudflare-only origin reachability from outside the VPS.
+SSH access and external HTTPS (and Cloudflare-only origin reachability if enabled).
 
 This is a fresh Laravel framework, not a finished business application.
 Review actual firewall interface/zone, cloud firewall, SSH access, SELinux state,

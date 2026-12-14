@@ -2,7 +2,7 @@
 
 **Automated Laravel server provisioning for AlmaLinux — performance, security, traffic analytics and encrypted backups.**
 
-![Version](https://img.shields.io/badge/version-1.1.0-blue)
+![Version](https://img.shields.io/badge/version-1.2.0-blue)
 ![AlmaLinux](https://img.shields.io/badge/AlmaLinux-10.3-0f4266)
 ![Laravel](https://img.shields.io/badge/Laravel-13-FF2D20)
 ![PHP](https://img.shields.io/badge/PHP-8.5-777BB4)
@@ -13,10 +13,10 @@
 
 [Repository](https://github.com/masharif46/Laravel-Production-Stack) · [Releases](https://github.com/masharif46/Laravel-Production-Stack/releases) · [Issues](https://github.com/masharif46/Laravel-Production-Stack/issues) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md)
 
-A traffic-first Bash toolkit for provisioning a dedicated AlmaLinux 10.3 server for Laravel applications: marketplaces, e-commerce, SaaS, business websites and APIs. It installs and configures Nginx, PHP-FPM, MySQL, Valkey, private GoAccess and bot reports, standard Cloudflare integration, and encrypted Restic backups. Optional infrastructure monitoring is disabled by default, leaving more resources for the application.
+A traffic-first Bash toolkit for provisioning a dedicated AlmaLinux 10.3 server for Laravel applications: marketplaces, e-commerce, SaaS, business websites and APIs. It installs and configures Nginx, PHP-FPM, MySQL, Valkey, private GoAccess and bot reports, optional standard Cloudflare integration, and encrypted Restic backups. Direct HTTPS without a CDN or API token is the default. The installer prepares a minimal AlmaLinux host automatically. Optional infrastructure monitoring is disabled by default, leaving more resources for the application.
 
 > [!IMPORTANT]
-> **v1.1.0 is a fresh-server installer, not an in-place upgrade or a finished Laravel application.** Run only on a dedicated, fresh AlmaLinux 10.3 server. Review the scripts before executing them as root, take a provider snapshot and retain emergency console access. Local validation has been completed; live deployment, real backup recovery and application load testing remain necessary. See [TESTING.md](TESTING.md).
+> **v1.2.0 is a fresh-server installer, not an in-place upgrade or a finished Laravel application.** Run only on a dedicated, fresh AlmaLinux 10.3 server. Review the scripts before executing them as root, take a provider snapshot and retain emergency console access. Local validation has been completed; live deployment, real backup recovery and application load testing remain necessary. See [TESTING.md](TESTING.md).
 
 ## Features
 
@@ -55,7 +55,7 @@ flowchart TD
 - [Stack and operating priorities](#stack-and-operating-priorities)
 - [Installer options](#installer-options-environment-variables)
 - [Before installation](#before-installation)
-- [Install with Cloudflare](#install--recommended-public-ip--standard-cloudflare-no-tunnel)
+- [Optional Cloudflare setup](#install--optional-public-ip--standard-cloudflare-no-tunnel)
 - [Traffic and bot analysis](#traffic-and-bot-analysis)
 - [Cloudflare origin security](#cloudflare-origin-security-and-verification)
 - [Rate limiting and Turnstile](#rate-limiting-and-turnstile)
@@ -64,7 +64,7 @@ flowchart TD
 - [Operational paths](#operational-paths)
 - [Hardware tuning and production security](#hardware-tuning-and-production-security)
 - [Automated backup and recovery](#automated-backup-and-recovery)
-- [Uninstallation](#uninstall-v110--read-this-entire-section-before-removal)
+- [Uninstallation](#uninstall-v120--read-this-entire-section-before-removal)
 - [Troubleshooting](#troubleshooting-and-verification)
 - [Validation and limitations](#bundle-verification-and-limitations)
 - [Repository maintenance and update reports](#repository-maintenance-and-update-reports)
@@ -72,86 +72,94 @@ flowchart TD
 
 ## Quick start from GitHub
 
-### 1. Check prerequisites
+### 1. Prepare only the external prerequisites
 
 | Requirement | Recommended production setup |
 |---|---|
-| OS | Fresh AlmaLinux 10.3 with SELinux Enforcing |
-| CPU | 8 vCPU (minimum 2) |
-| RAM | 16 GB nominal (minimum 8 GB nominal / 7000 MiB visible) |
-| Primary storage | Fast SSD-class or NVMe-class storage; size for application growth |
-| Backup volume | Separate persistent filesystem mounted at `/backup` with UUID and at least 20 GiB free |
-| Network | Static public IP, working DNS, outbound package access and emergency management console |
-| Access | Root or sudo; trusted SSH access and provider snapshot |
+| OS | Fresh AlmaLinux 10.3 with systemd/cgroup v2; SELinux may initially be disabled |
+| CPU and RAM | 8 vCPU / 16 GB recommended; at least 2 vCPU / 7000 MiB visible |
+| Storage | Fast SSD-class or NVMe-class root disk; at least 20 GiB free in `/var` |
+| Backup volume | Existing local block filesystem with UUID in `/etc/fstab`, root-owned `/backup`, at least 20 GiB free |
+| DNS | Public A record points to the origin public IPv4; correct AAAA only if IPv6 works |
+| Network | Outbound package/DNS/NTP access; provider firewall allows TCP 80 and 443, SSH as appropriate |
+| Access | Root or sudo, provider recovery console, pre-install VPS snapshot |
 
-Exact installer checks and optional-module requirements are in [Stack and operating priorities](#stack-and-operating-priorities) and [Before installation](#before-installation). No disk is automatically formatted or partitioned.
-
-```bash
-cat /etc/os-release
-nproc
-free -h
-findmnt --mountpoint /backup
-df -h /var /backup
-getenforce
-```
+The installer will mount an existing, configured `/backup` filesystem if needed; it will not format disks, create partitions, overwrite fstab, change external DNS or configure your provider firewall. No Cloudflare account or DNS token is required. If you use Cloudflare as DNS provider only, set the DNS record to DNS-only (grey cloud). The token-free HTTP-01 challenge requires public reachability on TCP port 80 for issuance and renewal. See https://letsencrypt.org/docs/challenge-types/.
 
 ### 2. Clone and review
 
-Clone the actual project repository. Inspect the code and the commit you intend to deploy before running it; do not pipe remote scripts directly into a root shell.
-
 ```bash
 sudo dnf install -y git
-git clone https://github.com/masharif46/Laravel-Production-Stack.git
+cd /opt
+sudo git clone https://github.com/masharif46/Laravel-Production-Stack.git
 cd Laravel-Production-Stack
-git log -1 --oneline
 sha256sum -c SHA256SUMS
 bash install.sh --version
-bash install.sh --help
 ```
 
-Check every script individually:
+Already cloned? Review your working tree, then use `git pull --ff-only origin main` rather than cloning again. Review the exact commit, source and CI/secret-scanning results before running as root. If published, pin the reviewed tag `v1.2.0` using `git checkout --detach v1.2.0`. Verify the manifest after checkout. Checksums detect accidental changes, not publisher authenticity. Do not pipe remote code into a root shell. You can also obtain the release ZIP when published on the [Releases page](https://github.com/masharif46/Laravel-Production-Stack/releases).
+
+### 3. Optional standalone preflight (recommended for a first deployment)
+
+Run the readiness report without changing packages, mounts, firewall rules, SELinux or services. It works before PHP is installed; providing `DOMAIN` is optional for the report.
 
 ```bash
-for script in install.sh uninstall.sh backup.sh restore.sh; do
-  bash -n "$script" || exit 1
-done
+sudo bash preflight.sh --check
 ```
 
-If a GitHub release/tag `v1.1.0` has been published, you can pin your checkout to that reviewed tag instead of tracking the moving default branch: `git checkout --detach v1.1.0`. Re-run checksum validation after checking out a different revision. You can also obtain the release ZIP from the [Releases page](https://github.com/masharif46/Laravel-Production-Stack/releases) when an asset is published, or extract your existing `laravel-production-stack-v1.1.0.zip` bundle. Neither the existence of a release tag nor the availability of a downloadable release asset is assumed here.
+The report distinguishes `[PASS]`, `[INFO]`, `[PREPARE]` and `[BLOCK]`. Exit status `0` means no local blockers/preparation items were detected, `10` means preparation or review is needed, `1` means a local blocker, and `2` means invalid arguments. A successful report is not proof of public reachability, remote CI, a usable backup or an end-to-end installation.
 
-The checksums detect corruption or accidental changes; they are not a digital signature or independent proof of publisher identity. The installer has no dry-run mode. Its `--help` and `--version` commands do not provision the host. The uninstaller defaults to a read-only removal plan on a recognized AlmaLinux 10 host.
-
-### 3. Prepare DNS and install
-
-For standard Cloudflare, configure a proxied DNS record and create a scoped DNS API token for certificate renewal, following the [full installation guide](#install--recommended-public-ip--standard-cloudflare-no-tunnel). Store the token in a root-only file; never commit it or put it directly in your command history.
+To automatically **prepare only** (without installing Nginx, PHP, MySQL, Valkey or Laravel), run:
 
 ```bash
-sudo install -m 0600 /dev/null /root/laravel-cf.ini
-sudoedit /root/laravel-cf.ini
+sudo env DOMAIN=example.com TLS_EMAIL=admin@example.com TIMEZONE=Asia/Dhaka bash preflight.sh --prepare
 ```
 
-The file must contain `dns_cloudflare_api_token = YOUR_SCOPED_TOKEN`, with the placeholder replaced by your real token. Use the following only after reviewing the full setup instructions, confirming the firewall zone and SSH port, and verifying that `/backup` is mounted.
+Alternatively run `sudo bash preflight.sh --prepare` and enter your actual hostname and email when prompted. If preparation requires a reboot, it exits with status `75` and tells you how to resume. Reconnect and run:
 
 ```bash
-sudo env \
-  DOMAIN=example.com \
-  TLS_EMAIL=admin@example.com \
-  CF_DNS_CREDENTIALS=/root/laravel-cf.ini \
-  CLOUDFLARE_ONLY=1 \
-  CLOUDFLARE_PROXY=1 \
-  FAST_STORAGE=1 \
-  BACKUP_ENABLED=1 \
-  DB_RUNTIME_LEAST_PRIVILEGE=1 \
-  INSTALL_CROWDSEC=0 \
-  INSTALL_MONITORING=0 \
-  REPORT_INTERVAL_MIN=5 \
-  RATE_LIMIT_DRY_RUN=on \
-  bash install.sh
+sudo bash preflight.sh --resume
 ```
 
-Replace the domain and email. `FAST_STORAGE=1` assumes measured fast storage; use `0` for slow storage. The optional automatic RPM security updates are off by default; add `AUTO_SECURITY_UPDATES=1` only after reviewing the update policy and service-restart implications. For direct public-IP HTTPS without Cloudflare credentials, use the [HTTP-01 alternative](#direct-public-ip-fallback--http-01-certificate).
+Repeat only when prompted for another reboot. On an already enforcing and prepared host the SELinux transition is skipped. After preparation succeeds, verify a new SSH connection and continue with the same saved configuration:
 
-### 4. Verify and operate
+```bash
+sudo bash install.sh --resume
+```
+
+The installer revalidates host prerequisites and may repeat idempotent OS preparation checks/updates before application provisioning. The pending root-only preparation state keeps the website/TLS and backup choices so you do not have to enter them again. Never run two preparation/installation processes concurrently. If the host changes after preparation, the installer can refuse to continue; inspect the error rather than deleting state or disabling security. The one-command option below uses the same preparation backend.
+
+### 4. Run the automatic installer (alternative to standalone preparation)
+
+```bash
+sudo bash install.sh
+```
+
+In an interactive terminal the installer asks for your website hostname and certificate contact email. Or provide both values in one command (replace example values):
+
+```bash
+sudo env DOMAIN=example.com TLS_EMAIL=admin@example.com TIMEZONE=Asia/Dhaka bash install.sh
+```
+
+`TIMEZONE` is optional; the existing OS timezone is preserved if omitted. No manual SELinux, Firewalld, Cockpit, Chrony, package-upgrade or PHP-validation commands are required. Fast storage, backups, private five-minute traffic reports, least-privilege runtime DB grants and no optional monitoring remain the defaults. Automatic security-advisory RPM updates remain opt-in (`AUTO_SECURITY_UPDATES=1`); assess patch/restart impact. Rate limiting starts in observation mode to avoid unexpected customer blocking.
+
+#### Automatic host preparation and reboot/resume
+
+- Checks the OS, existing stack, conflicting ports, hardware, release manifest, script syntax, DNS resolution and backup mount. DNS resolution alone does not prove public ingress. PHP lint is deferred if PHP CLI is absent, then repeated automatically after PHP 8.5 installation. The strict CI validator still requires PHP.
+- Installs SELinux policy/tools, Firewalld/nftables, Chrony and audit tools, updates AlmaLinux, starts time synchronization, disables the Cockpit socket/service and removes its active/selected zone firewall permissions. It disables intra-zone forwarding in the selected zone by default. It never starts a separate nftables service, flushes all rules or reassigns network interfaces. The selected firewall zone defaults to the existing default zone; specify `FIREWALL_ZONE` if necessary. SSH port is inferred from the current connection or a single `sshd -T` port. The installer preserves existing SSH permissions and does not widen an already-active SSH policy by default. Keep provider console access; test a second SSH connection after preparation.
+- If SELinux is already enforcing with the targeted policy and persistent settings, it continues without a SELinux reboot. Otherwise it enables permissive boot, requests a reboot, schedules a forced filesystem relabel in permissive mode and requests another reboot. It checks boot identifiers, pending relabel markers, critical labels and audit records before establishing enforcement. It does not auto-approve AVCs or generate custom allow rules. See https://docs.redhat.com/en/documentation/red_hat_enterprise_linux/10/html/using_selinux/changing-selinux-states-and-modes.
+- When a reboot is necessary, answer the reboot prompt or reboot manually using your provider console. You may explicitly opt into a preparation reboot with `AUTO_REBOOT=1`. **After each required reboot, reconnect and run the same resume command:**
+
+```bash
+cd /opt/Laravel-Production-Stack
+sudo bash install.sh --resume
+```
+
+The root-only `/var/lib/laravel-preflight` records the release, validated options (credential paths only, no token values) and SELinux phase/boot ID, including a ready phase after standalone preparation. The script rechecks prerequisites. It does not automatically start the application installer in the background at boot. Do not switch repository revisions during preparation. If audit records need review, resolve actual problems before using `SELINUX_AVC_REVIEWED=1` with `--resume`; this does not turn off enforcement. If preparation fails, address the error and resume. Explicit `FIREWALL_ZONE`, `SSH_PORT`, `SSH_ALLOW_CIDR`, `TIMEZONE` and `DISABLE_ZONE_FORWARD` settings may be supplied on `--resume` to correct administrative settings; the saved website/TLS and backup choices are retained. Application provisioning remains non-resumable once `/var/lib/laravel-installer` is created; restore the snapshot or use the documented partial-uninstall procedure rather than blindly rerunning.
+
+The installer installs Nginx and opens web ports only when ready for certificate issuance, obtains and renews a Let's Encrypt HTTP-01 certificate without a token, and configures PHP, MySQL, Valkey, Laravel, queues, reports and encrypted backups. With explicit isolated HTTP test mode it does not add public web firewall openings. Optional Cloudflare DNS-01/proxy features are still available in the [optional guide](#install--optional-public-ip--standard-cloudflare-no-tunnel).
+
+### 5. Verify and operate
 
 ```bash
 sudo systemctl --failed
@@ -169,7 +177,8 @@ Use the full [acceptance checklist](#post-installation-acceptance-checklist) and
 
 | File | Purpose |
 |---|---|
-| [`install.sh`](install.sh) | Full traffic-first installation |
+| [`preflight.sh`](preflight.sh) | Read-only host checks, prepare-only and preparation resume |
+| [`install.sh`](install.sh) | Full traffic-first installation (includes host preparation) |
 | [`uninstall.sh`](uninstall.sh) | Preview, cold backup, removal and optional data purge |
 | [`backup.sh`](backup.sh) | Encrypted Restic backup and retention helper; also embedded in installer |
 | [`restore.sh`](restore.sh) | List, verify and stage snapshots; also embedded in installer |
@@ -185,12 +194,13 @@ Use the full [acceptance checklist](#post-installation-acceptance-checklist) and
 | [`.github/dependabot.yml`](.github/dependabot.yml) | Weekly GitHub Actions dependency updates |
 | [`tests/`](tests/) | Safe static tests and explicit disposable-VM integration runner |
 | [`tools/checksums.py`](tools/checksums.py) | Regenerate or verify the release manifest |
+| [`tools/prepare-host.sh`](tools/prepare-host.sh) | Installer-internal host preparation and SELinux reboot state machine |
 | [`docs/RELEASE.md`](docs/RELEASE.md) | Release and repository security setup |
 | [`docs/INTEGRATION.md`](docs/INTEGRATION.md) | VM integration and screenshot guide |
 | [`LICENSE`](LICENSE) | MIT license |
 | [`SHA256SUMS`](SHA256SUMS) | Release file integrity checks |
 
-One dedicated Laravel application per server is supported. The application directory is fixed to `/var/www/laravel`; the service account, database name and database user are `laravel` in v1.1.0. The `laravel-*` namespace is shared by all scripts. Example marketplace limiters are scaffolding; adapt them to your application routes. Existing installations using older namespaces are not automatically migrated.
+One dedicated Laravel application per server is supported. The application directory is fixed to `/var/www/laravel`; the service account, database name and database user are `laravel` in v1.2.0. The `laravel-*` namespace is shared by all scripts. Example marketplace limiters are scaffolding; adapt them to your application routes. Existing installations using older namespaces are not automatically migrated.
 
 ## Stack and operating priorities
 
@@ -204,7 +214,7 @@ One dedicated Laravel application per server is supported. The application direc
 | App | Fresh Laravel 13 skeleton, Composer 2, Node.js/npm |
 | Web traffic | GoAccess, structured Nginx logs, Python bot analyzer |
 | Security | Firewalld, SELinux contexts, rate-limit scaffolding, Turnstile scaffolding |
-| TLS/CDN | Optional Let's Encrypt; standard Cloudflare CDN/WAF configured by you |
+| TLS/CDN | Let's Encrypt HTTP-01 by default; optional Cloudflare DNS-01/CDN/WAF |
 | Optional | CrowdSec, Grafana, Prometheus, Loki, Alloy (off by default) |
 | Backup | Restic, encrypted deduplicated local snapshots on `/backup` (default) |
 | External/manual | Matomo, Google Search Console, provider firewall, encrypted off-site copy |
@@ -213,7 +223,7 @@ Website traffic analysis is the priority. Use 8–16 GB RAM or more and leave ad
 
 ## Installer options (environment variables)
 
-The following are passed via `sudo env NAME=value ... bash install.sh`. Replace all example domains, addresses and emails with your actual values. `DOMAIN` and `TLS_EMAIL` are mandatory for production; only explicit `ALLOW_HTTP_TEST=1` permits no TLS.
+The following are passed via `sudo env NAME=value ... bash install.sh`. Replace all example domains, addresses and emails with your actual values. `DOMAIN` and `TLS_EMAIL` are required for production (prompted interactively when absent); only explicit `ALLOW_HTTP_TEST=1` permits no TLS.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -224,8 +234,12 @@ The following are passed via `sudo env NAME=value ... bash install.sh`. Replace 
 | `FAST_STORAGE` | `1` | MySQL I/O background capacity 2000/4000. Set `0` for slow storage (200/400). |
 | `DB_RUNTIME_LEAST_PRIVILEGE` | `1` | Restrict runtime MySQL user to DML after initial migrations; `0` retains schema privileges (only deliberate exceptions). |
 | `AUTO_SECURITY_UPDATES` | `0` | `1` schedules daily `dnf upgrade --security --refresh` at 06:30 Asia/Dhaka; no automatic reboot. Review third-party advisories separately. |
-| `FIREWALL_ZONE` | `public` | Actual active firewalld zone for public interface. |
-| `SSH_PORT` | `22` | Correct management SSH port; cannot be 80/443 in Cloudflare-only mode. |
+| `FIREWALL_ZONE` | `auto` | Existing default zone; specify the actual web/SSH zone for unusual networks. |
+| `SSH_PORT` | Auto | Current SSH connection port or a single `sshd -T` port; cannot be 80/443. |
+| `TIMEZONE` | Empty | Preserve current OS timezone; optionally use an IANA name such as Asia/Dhaka. Existing backup/update timers remain fixed to Asia/Dhaka. |
+| `DISABLE_ZONE_FORWARD` | `1` | Disable intra-zone forwarding in selected zone; `0` for intentional forwarding hosts. |
+| `AUTO_REBOOT` | `0` | `1` authorizes preparation reboots; reconnect and run `--resume` each time. |
+| `SELINUX_AVC_REVIEWED` | `0` | Explicit confirmation after reviewing and resolving actual relabel audit issues; does not disable enforcement. |
 | `SSH_ALLOW_CIDR` | Empty | One trusted IPv4/IPv6 network; adds a source-specific SSH rule, does not revoke existing rules. |
 | `CF_DNS_CREDENTIALS` | Empty | Absolute root-owned non-symlink INI file, mode 0600 or 0400, containing one scoped API token. |
 | `CLOUDFLARE_ONLY` | `auto` | `1` restricts external web ingress to Cloudflare; requires DNS-01 credentials and proxy handling. `0` disables guard. Auto enables it when credentials are supplied. |
@@ -242,13 +256,13 @@ Only a single domain is configured automatically. Additional hostnames such as `
 
 ## Before installation
 
-- Fresh AlmaLinux 10.3 minimal VPS, static public IPv4 (IPv6 optional), working DNS, internet and systemd/cgroup v2. This is a full replacement installer, NOT an in-place upgrade. It refuses an existing application or service directories. Snapshot first. Do not bypass existing-installation safeguards to force a reinstall. A separate backup disk, root-owned and not group/world-writable, is required by default. Keep its persistent mount in `/etc/fstab` and verify `findmnt --mountpoint /backup`. SELinux must already be Enforcing.
+- Fresh AlmaLinux 10.3 minimal VPS, static public IPv4 (IPv6 optional), working DNS, internet and systemd/cgroup v2. This is a full replacement installer, NOT an in-place upgrade. It refuses an existing application or service directories. Snapshot first. Do not bypass existing-installation safeguards to force a reinstall. A separate backup disk, root-owned and not group/world-writable, is required by default. Keep its persistent mount in `/etc/fstab` and verify `findmnt --mountpoint /backup`. The installer enables and verifies SELinux enforcing before application provisioning; a disabled/permissive host may require reboot/resume and audit review.
 - Minimum 8 GB nominal RAM and two vCPU; the target is 16 GB/8 vCPU. Optional CrowdSec needs additional headroom; optional full monitoring requires 16 GB nominal RAM, at least 4 vCPU and 30 GiB free in `/var`. Prefer a separate monitoring VPS under heavy traffic.
 - Default: GoAccess, bot analysis, private reports, 5-minute reporting, daily aggregate snapshots, Nginx and Laravel rate limiting in observation/route-scaffolding mode. CrowdSec and Grafana/Prometheus/Loki/Alloy are OFF unless explicitly requested. Matomo and Google Search Console are external, not installed. No Zero Trust, Cloudflare Tunnel or cloudflared.
-- Software selections in v1.1.0: Nginx 1.30.9, Valkey 9.2.2 and optional Prometheus 3.13.7 LTS are pinned; PHP 8.5, MySQL 8.4 LTS, Laravel 13 and Composer 2 resolve compatible stable packages. GoAccess uses EPEL, optional CrowdSec/Grafana/Loki/Alloy use vendor RPMs. These are release selections, not a claim that all versions are currently the latest. Review new security patches and vendor key rotation before deployment; no new comprehensive upstream security audit was performed for this release.
+- Software selections in v1.2.0: Nginx 1.30.9, Valkey 9.2.2 and optional Prometheus 3.13.7 LTS are pinned; PHP 8.5, MySQL 8.4 LTS, Laravel 13 and Composer 2 resolve compatible stable packages. GoAccess uses EPEL, optional CrowdSec/Grafana/Loki/Alloy use vendor RPMs. These are release selections, not a claim that all versions are currently the latest. Review new security patches and vendor key rotation before deployment; no new comprehensive upstream security audit was performed for this release.
 - Choose the correct active firewalld zone and SSH port. Retain your provider emergency console, an open SSH session and a tested second SSH connection. The installer never revokes existing SSH rules. Restrict them separately only after verifying access. Configure provider-level DDoS protection, SSH filtering, backups and IPv6 ingress as appropriate.
 
-## Install — recommended: public IP + standard Cloudflare (no Tunnel)
+## Install — optional: public IP + standard Cloudflare (no Tunnel)
 
 1. Add your real domain to Cloudflare; create a proxied (orange cloud) A record for the origin's public IPv4. Add AAAA only if the origin supports IPv6 and it is secured. Set SSL/TLS Full (strict), and configure WAF/bot policies. Bypass CDN caching for `/up` and dynamic/private routes. Before the origin is installed, a Cloudflare error is normal.
 2. Create a Cloudflare API token scoped to DNS Edit for only this zone (and any zone-read permission required for lookup). Do NOT use the Global API Key. On the server, create a root-only file and edit it without recording the token in shell history:
@@ -278,7 +292,7 @@ sudo env DOMAIN=laravel.example.com TLS_EMAIL=admin@example.com \
 
 The token is copied into `/etc/letsencrypt/laravel-secrets/cloudflare.ini` mode 0600 for unattended DNS-01 renewal. Keep the renewal copy protected, rotate it in place when the token changes. Verify the Cloudflare dashboard token scope. In this mode the installer automatically enables `CLOUDFLARE_ONLY=1` and `CLOUDFLARE_PROXY=1`: it installs a dedicated nftables ingress guard alongside firewalld, validates the official Cloudflare IPv4/IPv6 ranges, restores visitor IPs, and refreshes the ranges daily. The guard covers TCP 80/443 on every external interface, not SSH or other ports; loopback remains available for health checks. A dedicated boot service is required by Nginx. The guard does not replace the provider firewall, and does not prevent upstream link saturation. Do not enable another nftables service that flushes the whole ruleset. Use the provider firewall to mirror the Cloudflare web allowlist if possible. A provider-level firewall must be maintained separately.
 
-### Direct public-IP fallback / HTTP-01 certificate
+### Direct public-IP default / HTTP-01 certificate
 
 If no Cloudflare API token is supplied, HTTPS uses HTTP-01 webroot renewal. Public web ports remain open and real-IP restoration defaults OFF. For a directly hosted site:
 
@@ -328,7 +342,7 @@ The access logs exclude raw query strings, referrers, request bodies, cookies an
 
 ## Cloudflare origin security and verification
 
-- Public IP + standard Cloudflare CDN/WAF is the intended configuration. No tunnel, Zero Trust or cloudflared. Account-side settings are not created or changed by the installer. Use proxied DNS, Full (strict), appropriate WAF/managed challenges, verified crawler exceptions, DNSSEC, and cache bypass for authenticated/private pages, contact details, `/up`, and ACME challenge paths in HTTP-01 mode.
+- Public IP + standard Cloudflare CDN/WAF is an optional configuration. Direct HTTPS needs no Cloudflare account. No tunnel, Zero Trust or cloudflared. Account-side settings are not created or changed by the installer. Use proxied DNS, Full (strict), appropriate WAF/managed challenges, verified crawler exceptions, DNSSEC, and cache bypass for authenticated/private pages, contact details, `/up`, and ACME challenge paths in HTTP-01 mode.
 - Cloudflare source IP filtering does not prove that a connection belongs to YOUR Cloudflare zone. For maximum security add a dedicated zone/hostname Authenticated Origin Pulls (AOP) client certificate signed by your own dedicated CA. Install only the dedicated CA's public PEM certificate on the origin. Keep its private key offline. Configure matching AOP on Cloudflare before installation and pass `CLOUDFLARE_AOP_CA=/root/my-zone-aop-ca.pem`. The script rejects the shared/global CA and verifies direct HTTPS rejection plus public `/up` reachability. The origin stays fail-closed on AOP verification failure. Verify actual certificate provenance: script checks are not proof that you created a private CA. Do not use source IP or restored CF headers as the sole identity/authentication check.
 - The script validates fresh network lists before replacing them and uses a separate `inet laravel_origin` nft table; no global flush. If fetching or validating new ranges fails, keep the previous configuration. Updates to the nginx trust list and firewall are sequential, not a distributed atomic transaction. If an external firewall tool deletes the guard, reapply it promptly. Verify after reboots and firewalld reloads. Use provider-level allowlisting as an independent layer. Localhost is deliberately exempt from the filter, for administration and pre-AOP health tests.
 - In the recommended DNS-01 mode, certificate issuance and renewal use the API token and do not depend on public ACME HTTP access. Test renewal once after deployment:
@@ -467,7 +481,7 @@ Verify your domain in Google Search Console, submit your application's sitemap, 
 
 ## Validation scope
 
-v1.1.0 adds repository automation and a report-only update checker to the v1.0.0 release; the production tuning and upstream pins are retained. Release-specific and inherited local checks are distinguished in [TESTING.md](TESTING.md). The installed application is a Laravel framework scaffold, not a finished business application. No live AlmaLinux 10.3 deployment, certificate issuance, SELinux enforcement exercise, real database recovery, production load test, actual Restic repository operation or provider firewall test was performed here. Mocked/syntax tests do not prove server compatibility. Test a fresh staging VPS and restore an actual backup before production. External Cloudflare settings, SSH policy, off-site replication, payment/email and real application routes must be configured by you.
+v1.2.0 adds a standalone preflight check/prepare/resume interface, automated host preparation, direct-HTTPS-first instructions, reboot/resume and fresh-host lint handling. It retains the v1.1.0 CI, report-only update checker, production tuning, backup format and upstream pins. Release-specific and inherited local checks are distinguished in [TESTING.md](TESTING.md). The installed application is a Laravel framework scaffold, not a finished business application. No live AlmaLinux 10.3 deployment, certificate issuance, SELinux enforcement exercise, real database recovery, production load test, actual Restic repository operation or provider firewall test was performed here. Mocked/syntax tests do not prove server compatibility. Test a fresh staging VPS and restore an actual backup before production. External Cloudflare settings, SSH policy, off-site replication, payment/email and real application routes must be configured by you.
 
 ## Post-installation acceptance checklist
 
@@ -499,6 +513,7 @@ From a different machine, test the real website and `/up`, check HTTP-to-HTTPS b
 
 | Path | Purpose |
 |---|---|
+| `/var/lib/laravel-preflight` | Root-only pending preparation settings/phase; removed when application provisioning starts |
 | `/var/www/laravel` | Laravel source |
 | `/var/www/laravel/public` | Nginx web root |
 | `/var/www/laravel/.env` | Private application configuration and secrets |
@@ -651,7 +666,7 @@ Validate row counts, foreign keys, login, listing reads, images and all critical
 
 The uninstaller independently creates a private **unencrypted** cold archive before removal. Unlike regular Restic snapshots, it may be large (raw MySQL, Valkey and other files). Default destination `/backup` must be mounted with matching UUID; check capacity and select another secure mounted disk via `--backup-dir` if needed. It preserves the encrypted repository and password even with `--purge-data`, and keeps Restic installed. A cold archive contains secrets (including a copy of the repo key where present); keep it root-only, encrypt before transferring. The archive integrity check is not a tested restore. The backup and restore tools are also shipped in this bundle so they remain accessible after uninstall. Take an independent provider snapshot before destructive operations.
 
-## Uninstall v1.1.0 — read this entire section before removal
+## Uninstall v1.2.0 — read this entire section before removal
 
 The bundled `uninstall.sh` is for a dedicated v1 server, not a shared host or another version. It requires root, AlmaLinux 10, a booted systemd host and a trusted installer state directory. Its default mode is read-only. It stops and disables services before creating the cold backup, so an actual uninstall causes downtime even if data will be kept. A failed backup or aborted DNF transaction can leave services stopped. Take a VPS snapshot and plan a maintenance window first. Do not run the installer and uninstaller simultaneously.
 
@@ -750,6 +765,9 @@ SSH, firewalld, SELinux enforcement and the OS are preserved. The custom origin 
 | Installer refuses existing files or packages | Read `/var/log/laravel-install.log` if present and inspect installer state. Use a fresh VPS or restore a snapshot; do not bypass checks. |
 | Wrong AlmaLinux version or insufficient memory/disk | `cat /etc/os-release`, `free -h`, `df -h /var`; use a supported host or disable optional modules. |
 | Package/URL unavailable | Check vendor repo availability, current signing keys and security advisories. This bundle retains existing pins. Never disable signature or integrity checks to force installation. |
+| SELinux reboot/resume | Reconnect after reboot, run `bash preflight.sh --resume` for prepare-only or `bash install.sh --resume` for full installation; inspect `getenforce`, `sestatus` and audit records if blocked. Do not bypass enforcement. |
+| PHP missing during pre-install lint | `python3 tests/validate_embedded.py --allow-missing-php`; strict lint runs automatically once PHP is installed. |
+| HTTP-01 validation fails | Confirm public DNS A/AAAA, TCP 80/443 provider access and ACME route; never bypass TLS or blindly rerun after partial provisioning. |
 | Nginx 502/503 | `sudo nginx -t`, `sudo systemctl status php-fpm`, `sudo journalctl -u php-fpm -n 100 --no-pager`; inspect app logs and SELinux denials. |
 | Cloudflare 521/522/525/526 | Verify proxied DNS, origin listeners, cert validity, firewall/Cloudflare ranges, AOP configuration and Full (strict) mode. |
 | Certificate renewal fails | `sudo certbot renew --dry-run`; verify DNS token scope, renewal timer, DNS and network reachability without exposing the token. |
@@ -765,7 +783,7 @@ See [TESTING.md](TESTING.md) for inherited and release-specific validation and k
 
 ## Repository maintenance and update reports
 
-v1.1.0 includes GitHub Actions workflows for Bash syntax, embedded code validation, ShellCheck, AlmaLinux 10.3 CLI smoke tests, Gitleaks and a weekly upstream version report. These are repository automation, not additional services on the Laravel host. ShellCheck errors block CI; warnings are advisory until reviewed and addressed. GitHub-hosted CI does not perform a privileged server installation. Gitleaks scans the fetched history and checkout with findings redacted; no credentials or report artifacts are intentionally published. The checkout action is pinned to a commit, while the AlmaLinux and Gitleaks containers are version-tagged, not digest-pinned. See [TESTING.md](TESTING.md) for execution status and limitations.
+v1.2.0 retains GitHub Actions workflows for Bash syntax, embedded code validation, ShellCheck, AlmaLinux 10.3 CLI smoke tests, Gitleaks and a weekly upstream version report. These are repository automation, not additional services on the Laravel host. ShellCheck errors block CI; warnings are advisory until reviewed and addressed. GitHub-hosted CI does not perform a privileged server installation. Gitleaks scans the fetched history and checkout with findings redacted; no credentials or report artifacts are intentionally published. The checkout action is pinned to a commit, while the AlmaLinux and Gitleaks containers are version-tagged, not digest-pinned. See [TESTING.md](TESTING.md) for execution status and limitations.
 
 ```bash
 bash check-updates.sh

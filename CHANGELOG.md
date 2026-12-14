@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.2.0] - 2026-12-15
+
+- Add `preflight.sh`: read-only `--check`, explicit `--prepare` and `--resume` modes, and saved settings for `install.sh --resume`. The same host preparation backend runs in the one-command installer.
+- Direct HTTPS is the documented default; no Cloudflare account or API token is required. Optional DNS-01 and proxy features remain available.
+- One-command interactive setup or environment-variable configuration. Prepare the OS, install SELinux/Firewalld/nftables/Chrony tools, disable Cockpit and its firewall service, disable unnecessary selected-zone forwarding, synchronize time and update packages before provisioning.
+- Resume preparation after permissive boot and forced SELinux relabel. Reboots require explicit consent; already enforcing hosts skip relabel. Preserve existing active SSH access rules.
+- Automatically mount only an existing configured backup filesystem, check manifest and script syntax, and defer PHP lint on fresh hosts until the selected PHP branch is installed.
+- Isolated HTTP-only tests do not add web ingress openings. Retain prior resource tuning, encrypted backups, service namespace, backup tags, CI diagnostics and software pins. No live installation or release publication is claimed.
+
 ## [1.1.0] - 2026-12-14
 
 ### CI diagnostic patch (version unchanged)

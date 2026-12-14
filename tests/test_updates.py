@@ -44,7 +44,9 @@ class UpdateTests(unittest.TestCase):
     def test_successful_project_release(self):
         def response(path):
             if path.endswith('/releases/latest'):
-                return {'tag_name': 'v1.2.0', 'draft': False, 'prerelease': False}
+                current = (u.ROOT / 'VERSION').read_text().strip().split('.')
+                current[2] = str(int(current[2]) + 1)
+                return {'tag_name': 'v' + '.'.join(current), 'draft': False, 'prerelease': False}
             prefix = path.split('/tags/')[-1]
             # Fixture uses the exact requested numeric prefix.
             version = prefix + ('1.0' if prefix in ('v13.', '2.') else '99')

@@ -3,10 +3,10 @@
 set -Eeuo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 version=$(<VERSION)
-for script in install.sh uninstall.sh backup.sh restore.sh check-updates.sh tests/smoke.sh tests/vm-integration.sh; do
+for script in install.sh uninstall.sh backup.sh restore.sh check-updates.sh preflight.sh tests/smoke.sh tests/vm-integration.sh tools/prepare-host.sh; do
     bash -n "$script"
 done
-for script in install.sh uninstall.sh backup.sh restore.sh; do
+for script in install.sh uninstall.sh backup.sh restore.sh preflight.sh; do
     bash "$script" --help >/dev/null
     [[ $(bash "$script" --version) == "Laravel Production Stack v$version" ]]
 done

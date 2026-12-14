@@ -59,3 +59,10 @@ Not executed: hosted GitHub Actions, ShellCheck binary, Gitleaks binary, actual 
 - Updated only the Gitleaks diagnostic workflow, changelog, validation record and checksum manifest. All shipped executable installer, uninstaller, backup, restore and update-checker files are unchanged.
 - Validated workflow YAML and shell syntax; exercised the scan-control logic using mocked scan exit codes (both pass, history fails, checkout fails, both fail). Both scans run and the workflow fails if either scan fails.
 - No actual Gitleaks scan, GitHub Actions run or remote repository modification was performed for this patch. The finding remains unclassified. Review only redacted metadata; never publish a detected credential. If a real credential is exposed, revoke or rotate it and clean the affected history before rerunning CI. A verified false positive may be addressed with an exact fingerprint exception after review.
+
+## v1.2.0 local preflight and automatic-preparation checks
+
+- All shipped Bash scripts passed syntax checks; safe help/version commands passed, including `preflight.sh`.
+- The strict local embedded validator passed six Bash, eight top-level Python and three PHP blocks and exact backup/restore helper equality. Local PHP is not necessarily the target PHP 8.5. A missing-PHP test also verified that only PHP checks are explicitly deferred before provisioning.
+- 18 unit tests passed, including the existing update-checker tests, the SELinux transition table (including the prepared state), root-state parsing, explicit reboot authorization, preparation-specific resume instructions, mocked firewall handling and the new preflight interface dispatch tests. Read-only and invalid-argument invocations did not call the mock installer.
+- The tests did not execute package installation, real firewall/SELinux configuration, a real reboot, backup mounting, real Gitleaks/ShellCheck, actual AlmaLinux integration, or HTTP-01 certificate issuance. The prior Gitleaks finding is still not classified by this package. Validate the exact revision on a disposable VM and confirm remote CI before production.
