@@ -1,4 +1,6 @@
-# Validation record — Laravel Production Stack v1.0.0
+# Validation record — Laravel Production Stack
+
+## v1.1.0 (2026-12-14)
 
 The following historical checks were recorded in the source V4 bundle on 2026-12-14. They are inherited evidence, not fresh end-to-end testing of this release.
 
@@ -40,4 +42,20 @@ No end-to-end AlmaLinux 10.3 installation or uninstallation, actual Restic encry
 - Invalid domain and missing TLS email rejected before OS changes.
 - The previous private-bundle path names remain only in a deliberate legacy installation guard; they are not used for new installations.
 
-No live AlmaLinux deployment, real database/Restic recovery, upstream release refresh or performance retest was performed for v1.0.0. Inherited local and mock checks above were not rerun in full. Existing deployments are not automatically migrated. Select an appropriate license before publishing for redistribution; no license is assigned by this packaging change.
+No live AlmaLinux deployment, real database/Restic recovery, upstream release refresh or performance retest was performed for v1.0.0. Inherited local and mock checks above were not rerun in full. Existing deployments are not automatically migrated. At v1.0.0, no project license was assigned. v1.1.0 adds MIT; verify copyright ownership before publishing.
+
+## v1.1.0 local checks
+
+- Verified original v1.0.0 checksums and carried forward the later README update.
+- All shipped Bash files passed syntax checks; four main scripts passed safe help/version checks.
+- Exact embedded backup and restore helper equality passed. Embedded syntax validation passed for six Bash heredocs, eight top-level Python heredocs (plus independently checked nested Python blocks), and three PHP heredocs.
+- Seven offline mocked update-checker tests passed: numeric ordering including four-component versions, stable branch filtering, missing tags, pin extraction, network failure, missing project release and successful project release.
+- New workflows/dependency configuration parsed as YAML; manifest verified after generation; final archives extracted and compared.
+
+Not executed: hosted GitHub Actions, ShellCheck binary, Gitleaks binary, actual AlmaLinux container smoke, full disposable-VM installation, actual upstream API checks (network unavailable in build environment), live backup/restore or performance benchmarks. CI is configured, not certified passing. No screenshot of a real installation was generated. Current remote branch contents were not accessible; reconcile the package against your repository before merging. The installer still uses the original upstream pins and safety limits.
+
+## v1.1.0 CI diagnostic patch
+
+- Updated only the Gitleaks diagnostic workflow, changelog, validation record and checksum manifest. All shipped executable installer, uninstaller, backup, restore and update-checker files are unchanged.
+- Validated workflow YAML and shell syntax; exercised the scan-control logic using mocked scan exit codes (both pass, history fails, checkout fails, both fail). Both scans run and the workflow fails if either scan fails.
+- No actual Gitleaks scan, GitHub Actions run or remote repository modification was performed for this patch. The finding remains unclassified. Review only redacted metadata; never publish a detected credential. If a real credential is exposed, revoke or rotate it and clean the affected history before rerunning CI. A verified false positive may be addressed with an exact fingerprint exception after review.

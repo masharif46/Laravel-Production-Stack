@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Laravel Production Stack v1.0.0 - fresh-host installer for AlmaLinux 10.3 / Laravel 13.
+# Laravel Production Stack v1.1.0 - fresh-host installer for AlmaLinux 10.3 / Laravel 13.
 # Traffic-first public-IP deployment; optional standard Cloudflare CDN/WAF.
 # No Zero Trust/Tunnel. Optional monitoring has cgroup v2 resource ceilings.
 # Review before running. Installs services, updates packages and changes firewall/SELinux policy.
@@ -10,8 +10,14 @@ umask 027
 export LC_ALL=C
 
 if [[ ${1:-} == --version && $# -eq 1 ]]; then
-    printf 'Laravel Production Stack v1.0.0\n'
+    printf 'Laravel Production Stack v1.1.0\n'
     exit 0
+fi
+
+# Read-only repository utility; do not run provisioning for this option.
+if [[ ${1:-} == --check-updates && $# -eq 1 ]]; then
+    script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+    exec bash "$script_dir/check-updates.sh"
 fi
 
 NGINX_VERSION=1.30.9
@@ -52,8 +58,9 @@ BACKUP_KEY=/root/.laravel-restic-password
 
 usage() {
     cat <<'EOF'
-Laravel Production Stack v1.0.0 - fresh AlmaLinux 10.3 server installer (x86_64 or aarch64, 8 GB RAM minimum; tuned for 8 vCPU / 16 GB RAM).
+Laravel Production Stack v1.1.0 - fresh AlmaLinux 10.3 server installer (x86_64 or aarch64, 8 GB RAM minimum; tuned for 8 vCPU / 16 GB RAM).
   sudo env DOMAIN=example.com TLS_EMAIL=admin@example.com bash install.sh
+  bash install.sh --check-updates  # report upstream tags without installing
 Optional environment variables:
   TLS_EMAIL          Required for production. For isolated HTTP testing only,
                     set ALLOW_HTTP_TEST=1 explicitly.
@@ -232,7 +239,7 @@ BUILD_JOBS=$(nproc)
 (( BUILD_JOBS <= 8 )) || BUILD_JOBS=8
 
 install -d -m 0700 "$STATE"
-( umask 077; printf '1\n' > "$STATE/version"; printf '%s\n' "$DOMAIN" > "$STATE/domain" )
+( umask 077; printf '1\n' > "$STATE/version"; printf '1.1.0\n' > "$STATE/release"; printf '%s\n' "$DOMAIN" > "$STATE/domain" )
 if [[ $BACKUP_ENABLED == 1 ]]; then ( umask 077; printf '%s\n' "$BACKUP_UUID" > "$STATE/backup-uuid" ); fi
 install -m 0600 /dev/null "$LOG"
 exec > >(tee -a "$LOG") 2>&1
@@ -2000,7 +2007,7 @@ umask 077
 export LC_ALL=C GOMAXPROCS=2 GOMEMLIMIT=512MiB
 
 if [[ ${1:-} == --version && $# -eq 1 ]]; then
-    printf 'Laravel Production Stack v1.0.0\n'
+    printf 'Laravel Production Stack v1.1.0\n'
     exit 0
 fi
 STATE=/var/lib/laravel-installer
@@ -2028,7 +2035,7 @@ case "$mode" in --help|-h) usage; exit 0;; --backup|--maintenance|--list|--check
 private_file(){ [[ -f $1 && ! -L $1 && $(stat -c '%u:%a' "$1") =~ ^0:(400|600)$ ]]; }
 private_dir(){ [[ -d $1 && ! -L $1 && $(stat -c %u "$1") == 0 ]] && (( (8#$(stat -c %a "$1") & 0022) == 0 )); }
 for f in "$STATE/version" "$STATE/backup-uuid" "$KEY"; do private_file "$f" || fail "Missing or unsafe file: $f"; done
-[[ $(<"$STATE/version") == 1 ]] || fail 'Not a v1.0.0 installation.'
+[[ $(<"$STATE/version") == 1 ]] || fail 'Not a compatible v1 installation.'
 expected=$(<"$STATE/backup-uuid")
 [[ $expected =~ ^[A-Za-z0-9-]+$ ]] || fail 'Invalid stored backup UUID.'
 private_dir "$MOUNT" && mountpoint -q "$MOUNT" || fail '/backup is not a secure mounted filesystem; refusing to write to root disk.'
@@ -2124,7 +2131,7 @@ umask 077
 export LC_ALL=C GOMAXPROCS=2 GOMEMLIMIT=512MiB
 
 if [[ ${1:-} == --version && $# -eq 1 ]]; then
-    printf 'Laravel Production Stack v1.0.0\n'
+    printf 'Laravel Production Stack v1.1.0\n'
     exit 0
 fi
 repo=/backup/laravel-restic

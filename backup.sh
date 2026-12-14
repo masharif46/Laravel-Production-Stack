@@ -5,7 +5,7 @@ umask 077
 export LC_ALL=C GOMAXPROCS=2 GOMEMLIMIT=512MiB
 
 if [[ ${1:-} == --version && $# -eq 1 ]]; then
-    printf 'Laravel Production Stack v1.0.0\n'
+    printf 'Laravel Production Stack v1.1.0\n'
     exit 0
 fi
 STATE=/var/lib/laravel-installer
@@ -33,7 +33,7 @@ case "$mode" in --help|-h) usage; exit 0;; --backup|--maintenance|--list|--check
 private_file(){ [[ -f $1 && ! -L $1 && $(stat -c '%u:%a' "$1") =~ ^0:(400|600)$ ]]; }
 private_dir(){ [[ -d $1 && ! -L $1 && $(stat -c %u "$1") == 0 ]] && (( (8#$(stat -c %a "$1") & 0022) == 0 )); }
 for f in "$STATE/version" "$STATE/backup-uuid" "$KEY"; do private_file "$f" || fail "Missing or unsafe file: $f"; done
-[[ $(<"$STATE/version") == 1 ]] || fail 'Not a v1.0.0 installation.'
+[[ $(<"$STATE/version") == 1 ]] || fail 'Not a compatible v1 installation.'
 expected=$(<"$STATE/backup-uuid")
 [[ $expected =~ ^[A-Za-z0-9-]+$ ]] || fail 'Invalid stored backup UUID.'
 private_dir "$MOUNT" && mountpoint -q "$MOUNT" || fail '/backup is not a secure mounted filesystem; refusing to write to root disk.'

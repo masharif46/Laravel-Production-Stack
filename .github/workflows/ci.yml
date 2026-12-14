@@ -1,0 +1,80 @@
+name: CI
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  static:
+    name: Bash, embedded code and checksums
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install lint tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends shellcheck php-cli
+      - name: Non-destructive tests
+        run: |
+          bash tests/smoke.sh
+          python3 -B tests/validate_embedded.py
+          python3 -B -m unittest discover -s tests -p 'test_*.py' -v
+          python3 -B tools/checksums.py --check
+      - name: ShellCheck (errors block; warnings advisory)
+        run: |
+          shellcheck --version
+          scripts=(install.sh uninstall.sh backup.sh restore.sh check-updates.sh tests/*.sh)
+          shellcheck --severity=warning "${scripts[@]}" || echo 'Review ShellCheck warning/error output below; warnings are advisory in v1.1.0.'
+          shellcheck --severity=error "${scripts[@]}"
+  almalinux-smoke:
+    name: AlmaLinux 10.3 CLI smoke (no services)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test Bash on the target OS image
+        run: |
+          docker run --rm --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges --user 65534:65534 \
+            -v "$GITHUB_WORKSPACE:/repo:ro" -w /repo --entrypoint /bin/bash \
+            almalinux:10.3 -c 'source /etc/os-release; [[ $ID == almalinux && $VERSION_ID == 10.3 ]] && bash tests/smoke.sh'
+  secret-scan:
+    name: Gitleaks secret scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan fetched Git history and checkout
+        run: |
+          image=ghcr.io/gitleaks/gitleaks:v8.30.1
+          docker pull "$image"
+          scan() {
+            docker run --rm --network none --read-only --cap-drop ALL \
+              --security-opt no-new-privileges --tmpfs /tmp:rw,nosuid,nodev,size=64m \
+              --user "$(id -u):$(id -g)" -v "$GITHUB_WORKSPACE:/repo:ro" -w /repo \
+              "$image" "$@"
+          }
+          # Run both scans even if the first reports a leak or fails.
+          # Never suppress a nonzero result; redact secrets in diagnostic logs.
+          git_status=0
+          dir_status=0
+          echo 'Scanning fetched Git history'
+          scan git --verbose --redact=100 --no-banner --no-color --log-opts=--all /repo || git_status=$?
+          echo 'Scanning current checkout'
+          scan dir --verbose --redact=100 --no-banner --no-color /repo || dir_status=$?
+          if (( git_status != 0 || dir_status != 0 )); then
+            echo "Gitleaks failed: history=$git_status checkout=$dir_status" >&2
+            exit 1
+          fi

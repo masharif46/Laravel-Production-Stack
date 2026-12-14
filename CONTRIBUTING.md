@@ -19,8 +19,8 @@ Changes to this root-level provisioning toolkit should be reviewed carefully. Op
 6. Update README.md, CHANGELOG.md and TESTING.md to match behavior. Regenerate the checksum manifest after editing release files:
 
    ```bash
-   sha256sum install.sh uninstall.sh backup.sh restore.sh README.md TESTING.md VERSION CHANGELOG.md SECURITY.md CONTRIBUTING.md .gitignore > SHA256SUMS
+   python3 tools/checksums.py
    sha256sum -c SHA256SUMS
    ```
 
-Never add production credentials, backups, logs, private user data or private test fixtures to the repository. No contribution license terms are assumed here; the repository owner must select the project's license before publishing for redistribution.
+Never add production credentials, backups, logs, private user data or private test fixtures to the repository. Contribute only code and documentation you have the right to license under the project's MIT license. Run `bash tests/smoke.sh`, the Python unit tests and embedded lint checks before submission. See docs/INTEGRATION.md for disposable VM tests and docs/RELEASE.md for GitHub workflows and release instructions.
