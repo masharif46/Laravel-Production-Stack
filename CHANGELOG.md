@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.2.1] - 2026-12-15
+
+- Fix the observed AlmaLinux 10.3 RPM transaction-test conflict between AppStream `mysql8.4*` and official `mysql-community-*` packages. Persist an AppStream-specific exclusion and apply an explicit transaction exclusion; retain MySQL SELinux policy and signature checks. Verify that no native MySQL 8.4 RPMs are installed.
+- Detect existing native MySQL RPMs before provisioning. Add a guarded, explicit archival tool for the specific v1.2.0 early transaction-test failure; do not delete data, uninstall packages, or bypass generic partial-install protection.
+- Keep the direct-HTTPS default, host preparation, performance, backups and security settings unchanged.
+
 ## [1.2.0] - 2026-12-15
 
 - Add `preflight.sh`: read-only `--check`, explicit `--prepare` and `--resume` modes, and saved settings for `install.sh --resume`. The same host preparation backend runs in the one-command installer.

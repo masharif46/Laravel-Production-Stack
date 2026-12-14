@@ -14,7 +14,7 @@ It installs the stack, checks the local `/up` response and blocked `.env` reques
 
 ## Test the new preparation paths separately
 
-The full integration runner above intentionally starts from enforcing SELinux. On additional **disposable** VMs, exercise these v1.2.0 preparation scenarios with provider console access and a fresh snapshot for each:
+The full integration runner above intentionally starts from enforcing SELinux. On additional **disposable** VMs, exercise these v1.2.1 preparation scenarios with provider console access and a fresh snapshot for each:
 
 - Already enforcing + Firewalld active: no unnecessary SELinux reboot, SSH policy preserved, Cockpit inactive, no new web openings in HTTP-only tests.
 - Permissive: forced relabel, reboot, `bash install.sh --resume`, enforcing after labels and audit review.

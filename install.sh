@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Laravel Production Stack v1.2.0 - fresh-host installer for AlmaLinux 10.3 / Laravel 13.
+# Laravel Production Stack v1.2.1 - fresh-host installer for AlmaLinux 10.3 / Laravel 13.
 # Traffic-first public-IP deployment; optional standard Cloudflare CDN/WAF.
 # No Zero Trust/Tunnel. Optional monitoring has cgroup v2 resource ceilings.
 # Review before running. Installs services, updates packages and changes firewall/SELinux policy.
@@ -10,7 +10,7 @@ umask 027
 export LC_ALL=C
 
 if [[ ${1:-} == --version && $# -eq 1 ]]; then
-    printf 'Laravel Production Stack v1.2.0\n'
+    printf 'Laravel Production Stack v1.2.1\n'
     exit 0
 fi
 
@@ -68,7 +68,7 @@ BACKUP_KEY=/root/.laravel-restic-password
 
 usage() {
     cat <<'EOF'
-Laravel Production Stack v1.2.0 - fresh AlmaLinux 10.3 server installer (x86_64 or aarch64, 8 GB RAM minimum; tuned for 8 vCPU / 16 GB RAM).
+Laravel Production Stack v1.2.1 - fresh AlmaLinux 10.3 server installer (x86_64 or aarch64, 8 GB RAM minimum; tuned for 8 vCPU / 16 GB RAM).
   sudo bash install.sh  # prompts for domain and email; direct HTTPS, no Cloudflare
   sudo env DOMAIN=example.com TLS_EMAIL=admin@example.com bash install.sh
   sudo bash install.sh --resume  # resume preparation or continue after standalone preflight
@@ -217,7 +217,7 @@ done
 for path in /var/lib/mysql /var/lib/valkey /etc/valkey /etc/nginx /etc/php-fpm.d; do
     [[ ! -e $path ]] || fail "Existing service path: $path. Use a fresh host."
 done
-for pkg in nginx php-fpm mysql-server mysql-community-server mariadb-server valkey redis; do
+for pkg in nginx php-fpm mysql-server mysql8.4 mysql8.4-server mysql8.4-common mysql8.4-errmsg mysql-community-server mysql-community-client mariadb-server valkey redis; do
     if rpm -q "$pkg" >/dev/null 2>&1; then fail "Already installed: $pkg"; fi
 done
 for account in "$APP_USER" laravel-build valkey; do
@@ -310,7 +310,7 @@ if [[ $PREPARE_ONLY == 1 ]]; then
 fi
 # Preserve a partial application marker once the non-resumable provisioning phase starts.
 install -d -m 0700 "$STATE"
-( umask 077; printf '1\n' > "$STATE/version"; printf '1.2.0\n' > "$STATE/release"; printf '%s\n' "$DOMAIN" > "$STATE/domain" )
+( umask 077; printf '1\n' > "$STATE/version"; printf '1.2.1\n' > "$STATE/release"; printf '%s\n' "$DOMAIN" > "$STATE/domain" )
 prep_finish
 if [[ $BACKUP_ENABLED == 1 ]]; then ( umask 077; printf '%s\n' "$BACKUP_UUID" > "$STATE/backup-uuid" ); fi
 install -m 0600 /dev/null "$LOG"
@@ -372,7 +372,14 @@ for f in /etc/yum.repos.d/mysql*.repo; do
     sed -i 's|http://repo.mysql.com/|https://repo.mysql.com/|g' "$f"
 done
 
-dnf -y install "nginx-${NGINX_VERSION}" mysql-community-server \
+# EL10 AppStream can supply mysql8.4-server via weak dependencies even when
+# mysql-community-server was requested explicitly. These families overlap on
+# disk. Preserve the targeted exclusion for later DNF upgrades as well.
+step 'Selecting official MySQL 8.4 LTS packages (excluding AppStream MySQL RPMs)'
+dnf config-manager --save --setopt='appstream.excludepkgs=mysql8.4*' appstream
+# Retain mysql-selinux and other legitimate dependencies; do not disable
+# AppStream, GPG checking, or RPM transaction conflict checks.
+dnf -y --exclude='mysql8.4*' install "nginx-${NGINX_VERSION}" mysql-community-server mysql-selinux \
     php-cli php-fpm php-common php-mysqlnd php-mbstring php-xml php-gd \
     php-intl php-bcmath php-process php-soap php-pecl-zip php-pecl-redis6 \
     php-pecl-imagick nodejs npm
@@ -380,6 +387,8 @@ dnf -y install "nginx-${NGINX_VERSION}" mysql-community-server \
 php -r 'exit(PHP_MAJOR_VERSION===8 && PHP_MINOR_VERSION===5 ? 0 : 1);' || fail 'Wrong PHP branch.'
 php -r 'foreach (["ctype","curl","dom","fileinfo","filter","hash","mbstring","openssl","pcre","PDO","pdo_mysql","session","tokenizer","xml","zip","intl","bcmath","gd","imagick","redis","Zend OPcache"] as $e) {if(!extension_loaded($e)){fwrite(STDERR,"Missing PHP extension: $e\n");exit(1);}}'
 [[ $(rpm -q --qf '%{VERSION}' mysql-community-server) == 8.4.* ]] || fail 'Wrong MySQL branch.'
+installed_names=$(rpm -qa --qf '%{NAME}\n')
+if grep -q '^mysql8\.4' <<< "$installed_names"; then fail 'Mixed MySQL package families detected; stop and inspect RPM state.'; fi
 python3 -B "$SCRIPT_DIR/tests/validate_embedded.py"
 if [[ -n $TLS_EMAIL ]]; then dnf -y install certbot; fi
 if [[ -n $CF_DNS_CREDENTIALS ]]; then
@@ -2073,7 +2082,7 @@ umask 077
 export LC_ALL=C GOMAXPROCS=2 GOMEMLIMIT=512MiB
 
 if [[ ${1:-} == --version && $# -eq 1 ]]; then
-    printf 'Laravel Production Stack v1.2.0\n'
+    printf 'Laravel Production Stack v1.2.1\n'
     exit 0
 fi
 STATE=/var/lib/laravel-installer
@@ -2197,7 +2206,7 @@ umask 077
 export LC_ALL=C GOMAXPROCS=2 GOMEMLIMIT=512MiB
 
 if [[ ${1:-} == --version && $# -eq 1 ]]; then
-    printf 'Laravel Production Stack v1.2.0\n'
+    printf 'Laravel Production Stack v1.2.1\n'
     exit 0
 fi
 repo=/backup/laravel-restic
