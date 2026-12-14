@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.2.2] - 2026-12-15
+
+- Set generated Laravel security PHP and Blade files to root-owned, application-group-readable mode 0640 before lint/autoload. This fixes the v1.2.1 `Could not open input file: config/laravel_security.php` failure.
+- Add a guarded, one-time recovery for that specific v1.2.1 checkpoint, before migrations and frontend build. Keep the existing database, credentials, application files and Valkey services. No generic resume for later failures.
+- Retain the package-family exclusion, preflight and backup format.
+
 ## [1.2.1] - 2026-12-15
 
 - Fix the observed AlmaLinux 10.3 RPM transaction-test conflict between AppStream `mysql8.4*` and official `mysql-community-*` packages. Persist an AppStream-specific exclusion and apply an explicit transaction exclusion; retain MySQL SELinux policy and signature checks. Verify that no native MySQL 8.4 RPMs are installed.

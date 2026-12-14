@@ -3,7 +3,7 @@
 set -Eeuo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 version=$(<VERSION)
-for script in install.sh uninstall.sh backup.sh restore.sh check-updates.sh preflight.sh tests/smoke.sh tests/vm-integration.sh tools/prepare-host.sh tools/retry-rpm-conflict.sh; do
+for script in install.sh uninstall.sh backup.sh restore.sh check-updates.sh preflight.sh tests/smoke.sh tests/vm-integration.sh tools/prepare-host.sh tools/retry-rpm-conflict.sh tools/app-security-files.sh tools/recover-security.sh; do
     bash -n "$script"
 done
 for script in install.sh uninstall.sh backup.sh restore.sh preflight.sh; do

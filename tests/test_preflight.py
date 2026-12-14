@@ -38,7 +38,7 @@ class PreflightTests(unittest.TestCase):
                 result = self.run_cli(*args)
                 self.assertEqual(result.returncode, 0)
                 self.assertNotIn('MOCK INSTALL', result.stdout)
-                self.assertIn('v1.2.1', result.stdout)
+                self.assertIn('v1.2.2', result.stdout)
 
     def test_invalid_args_never_dispatch(self):
         for args in [('--prepare', '--check'), ('--resume', 'extra'), ('--bogus',)]:

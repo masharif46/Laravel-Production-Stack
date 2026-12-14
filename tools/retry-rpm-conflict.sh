@@ -57,4 +57,4 @@ archive=$(mktemp -d /var/lib/laravel-rpm-failure.XXXXXXXX)
 cp -p -- "$LOG" "$archive/laravel-install.log"
 mv -- "$STATE" "$archive/state"
 printf 'Incomplete marker and log preserved in %s\n' "$archive"
-printf '%s\n' 'No packages or database files removed. Review the v1.2.1 manifest and run bash install.sh (not --resume); supply the domain and TLS email again.'
+printf '%s\n' 'No packages or database files removed. Review the current release manifest and run bash install.sh (not --resume); supply the domain and TLS email again.'

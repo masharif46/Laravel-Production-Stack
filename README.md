@@ -2,7 +2,7 @@
 
 **Automated Laravel server provisioning for AlmaLinux — performance, security, traffic analytics and encrypted backups.**
 
-![Version](https://img.shields.io/badge/version-1.2.1-blue)
+![Version](https://img.shields.io/badge/version-1.2.2-blue)
 ![AlmaLinux](https://img.shields.io/badge/AlmaLinux-10.3-0f4266)
 ![Laravel](https://img.shields.io/badge/Laravel-13-FF2D20)
 ![PHP](https://img.shields.io/badge/PHP-8.5-777BB4)
@@ -16,7 +16,26 @@
 A traffic-first Bash toolkit for provisioning a dedicated AlmaLinux 10.3 server for Laravel applications: marketplaces, e-commerce, SaaS, business websites and APIs. It installs and configures Nginx, PHP-FPM, MySQL, Valkey, private GoAccess and bot reports, optional standard Cloudflare integration, and encrypted Restic backups. Direct HTTPS without a CDN or API token is the default. The installer prepares a minimal AlmaLinux host automatically. Optional infrastructure monitoring is disabled by default, leaving more resources for the application.
 
 > [!IMPORTANT]
-> **v1.2.1 is a fresh-server installer, not an in-place upgrade or a finished Laravel application.** Run only on a dedicated, fresh AlmaLinux 10.3 server. Review the scripts before executing them as root, take a provider snapshot and retain emergency console access. Local validation has been completed; live deployment, real backup recovery and application load testing remain necessary. See [TESTING.md](TESTING.md).
+> **v1.2.2 is a fresh-server installer, not an in-place upgrade or a finished Laravel application.** Run only on a dedicated, fresh AlmaLinux 10.3 server, except for the documented narrow v1.2.1 recovery path. Review the scripts before executing them as root, take a provider snapshot and retain emergency console access. Local validation has been completed; live deployment, real backup recovery and application load testing remain necessary. See [TESTING.md](TESTING.md).
+
+## Recovery from the v1.2.1 security-file lint failure
+
+The v1.2.1 installer could write new security PHP/Blade files as root:root with mode 0640 and then fail to read them as the Laravel account. v1.2.2 corrects the group and mode before linting.
+
+For the exact partial installation ending in `Could not open input file: config/laravel_security.php` and the v1.2.1 line-323 error, first take a provider snapshot. From the updated, reviewed repository run:
+
+```bash
+bash install.sh --check-security-recovery
+```
+
+Provide the original TLS contact email when prompted. The stored domain is reused. If all checks pass, run:
+
+```bash
+bash install.sh --recover-security-files
+```
+
+Confirm the snapshot and default direct-HTTPS profile by typing `YES`. The tool verifies the private state/log, exact generated security templates, expected environment, active local database/Valkey services, empty Laravel database, backup UUID, software versions, and absence of later-stage files and web listeners. It preserves the original state and log, then applies group-readable permissions and continues at the lint/autoload stage, without rerunning database creation, rotating passwords or recompiling Valkey. It is not an upgrade tool or a general recovery engine. Recovery assumes the original default direct HTTPS/backup profile, with no optional monitoring/CrowdSec/Cloudflare; explicitly pass the original AUTO_SECURITY_UPDATES setting if nondefault. Do not use it if you altered application files/settings, started migrations or deployed a real app. If recovery rejects the checkpoint or fails later, stop and inspect the log or restore the snapshot. This path has not been tested on a live AlmaLinux VM.
+
 
 ## Features
 
@@ -97,7 +116,7 @@ sha256sum -c SHA256SUMS
 bash install.sh --version
 ```
 
-Already cloned? Review your working tree, then use `git pull --ff-only origin main` rather than cloning again. Review the exact commit, source and CI/secret-scanning results before running as root. If published, pin the reviewed tag `v1.2.1` using `git checkout --detach v1.2.1`. Verify the manifest after checkout. Checksums detect accidental changes, not publisher authenticity. Do not pipe remote code into a root shell. You can also obtain the release ZIP when published on the [Releases page](https://github.com/masharif46/Laravel-Production-Stack/releases).
+Already cloned? Review your working tree, then use `git pull --ff-only origin main` rather than cloning again. Review the exact commit, source and CI/secret-scanning results before running as root. If published, pin the reviewed tag `v1.2.2` using `git checkout --detach v1.2.2`. Verify the manifest after checkout. Checksums detect accidental changes, not publisher authenticity. Do not pipe remote code into a root shell. You can also obtain the release ZIP when published on the [Releases page](https://github.com/masharif46/Laravel-Production-Stack/releases).
 
 ### 3. Optional standalone preflight (recommended for a first deployment)
 
@@ -201,7 +220,7 @@ Use the full [acceptance checklist](#post-installation-acceptance-checklist) and
 | [`LICENSE`](LICENSE) | MIT license |
 | [`SHA256SUMS`](SHA256SUMS) | Release file integrity checks |
 
-One dedicated Laravel application per server is supported. The application directory is fixed to `/var/www/laravel`; the service account, database name and database user are `laravel` in v1.2.1. The `laravel-*` namespace is shared by all scripts. Example marketplace limiters are scaffolding; adapt them to your application routes. Existing installations using older namespaces are not automatically migrated.
+One dedicated Laravel application per server is supported. The application directory is fixed to `/var/www/laravel`; the service account, database name and database user are `laravel` in v1.2.2. The `laravel-*` namespace is shared by all scripts. Example marketplace limiters are scaffolding; adapt them to your application routes. Existing installations using older namespaces are not automatically migrated.
 
 ## Stack and operating priorities
 
@@ -260,7 +279,7 @@ Only a single domain is configured automatically. Additional hostnames such as `
 - Fresh AlmaLinux 10.3 minimal VPS, static public IPv4 (IPv6 optional), working DNS, internet and systemd/cgroup v2. This is a full replacement installer, NOT an in-place upgrade. It refuses an existing application or service directories. Snapshot first. Do not bypass existing-installation safeguards to force a reinstall. A separate backup disk, root-owned and not group/world-writable, is required by default. Keep its persistent mount in `/etc/fstab` and verify `findmnt --mountpoint /backup`. The installer enables and verifies SELinux enforcing before application provisioning; a disabled/permissive host may require reboot/resume and audit review.
 - Minimum 8 GB nominal RAM and two vCPU; the target is 16 GB/8 vCPU. Optional CrowdSec needs additional headroom; optional full monitoring requires 16 GB nominal RAM, at least 4 vCPU and 30 GiB free in `/var`. Prefer a separate monitoring VPS under heavy traffic.
 - Default: GoAccess, bot analysis, private reports, 5-minute reporting, daily aggregate snapshots, Nginx and Laravel rate limiting in observation/route-scaffolding mode. CrowdSec and Grafana/Prometheus/Loki/Alloy are OFF unless explicitly requested. Matomo and Google Search Console are external, not installed. No Zero Trust, Cloudflare Tunnel or cloudflared.
-- Software selections in v1.2.1: Nginx 1.30.9, Valkey 9.2.2 and optional Prometheus 3.13.7 LTS are pinned; PHP 8.5, MySQL 8.4 LTS, Laravel 13 and Composer 2 resolve compatible stable packages. GoAccess uses EPEL, optional CrowdSec/Grafana/Loki/Alloy use vendor RPMs. These are release selections, not a claim that all versions are currently the latest. Review new security patches and vendor key rotation before deployment; no new comprehensive upstream security audit was performed for this release.
+- Software selections in v1.2.2: Nginx 1.30.9, Valkey 9.2.2 and optional Prometheus 3.13.7 LTS are pinned; PHP 8.5, MySQL 8.4 LTS, Laravel 13 and Composer 2 resolve compatible stable packages. GoAccess uses EPEL, optional CrowdSec/Grafana/Loki/Alloy use vendor RPMs. These are release selections, not a claim that all versions are currently the latest. Review new security patches and vendor key rotation before deployment; no new comprehensive upstream security audit was performed for this release.
 - Choose the correct active firewalld zone and SSH port. Retain your provider emergency console, an open SSH session and a tested second SSH connection. The installer never revokes existing SSH rules. Restrict them separately only after verifying access. Configure provider-level DDoS protection, SSH filtering, backups and IPv6 ingress as appropriate.
 
 ## Install — optional: public IP + standard Cloudflare (no Tunnel)
@@ -482,7 +501,7 @@ Verify your domain in Google Search Console, submit your application's sitemap, 
 
 ## Validation scope
 
-v1.2.1 fixes the observed mixed-MySQL-RPM conflict and retains the v1.2.0 standalone preflight check/prepare/resume interface, automated host preparation, direct-HTTPS-first instructions, reboot/resume and fresh-host lint handling. It retains the v1.1.0 CI, report-only update checker, production tuning, backup format and upstream pins. Release-specific and inherited local checks are distinguished in [TESTING.md](TESTING.md). The installed application is a Laravel framework scaffold, not a finished business application. No live AlmaLinux 10.3 deployment, certificate issuance, SELinux enforcement exercise, real database recovery, production load test, actual Restic repository operation or provider firewall test was performed here. Mocked/syntax tests do not prove server compatibility. Test a fresh staging VPS and restore an actual backup before production. External Cloudflare settings, SSH policy, off-site replication, payment/email and real application routes must be configured by you.
+v1.2.2 fixes generated security-file permissions and adds narrow checkpoint recovery, retains the v1.2.1 mixed-MySQL-RPM fix, and retains the v1.2.0 standalone preflight check/prepare/resume interface, automated host preparation, direct-HTTPS-first instructions, reboot/resume and fresh-host lint handling. It retains the v1.1.0 CI, report-only update checker, production tuning, backup format and upstream pins. Release-specific and inherited local checks are distinguished in [TESTING.md](TESTING.md). The installed application is a Laravel framework scaffold, not a finished business application. No live AlmaLinux 10.3 deployment, certificate issuance, SELinux enforcement exercise, real database recovery, production load test, actual Restic repository operation or provider firewall test was performed here. Mocked/syntax tests do not prove server compatibility. Test a fresh staging VPS and restore an actual backup before production. External Cloudflare settings, SSH policy, off-site replication, payment/email and real application routes must be configured by you.
 
 ## Post-installation acceptance checklist
 
@@ -667,7 +686,7 @@ Validate row counts, foreign keys, login, listing reads, images and all critical
 
 The uninstaller independently creates a private **unencrypted** cold archive before removal. Unlike regular Restic snapshots, it may be large (raw MySQL, Valkey and other files). Default destination `/backup` must be mounted with matching UUID; check capacity and select another secure mounted disk via `--backup-dir` if needed. It preserves the encrypted repository and password even with `--purge-data`, and keeps Restic installed. A cold archive contains secrets (including a copy of the repo key where present); keep it root-only, encrypt before transferring. The archive integrity check is not a tested restore. The backup and restore tools are also shipped in this bundle so they remain accessible after uninstall. Take an independent provider snapshot before destructive operations.
 
-## Uninstall v1.2.1 — read this entire section before removal
+## Uninstall v1.2.2 — read this entire section before removal
 
 The bundled `uninstall.sh` is for a dedicated v1 server, not a shared host or another version. It requires root, AlmaLinux 10, a booted systemd host and a trusted installer state directory. Its default mode is read-only. It stops and disables services before creating the cold backup, so an actual uninstall causes downtime even if data will be kept. A failed backup or aborted DNF transaction can leave services stopped. Take a VPS snapshot and plan a maintenance window first. Do not run the installer and uninstaller simultaneously.
 
@@ -763,7 +782,7 @@ SSH, firewalld, SELinux enforcement and the OS are preserved. The custom origin 
 
 ### AlmaLinux 10.3 MySQL RPM conflict (v1.2.0)
 
-When DNF aborts at the transaction test with `mysql8.4*` versus `mysql-community-*` file conflicts, v1.2.1 excludes the native AppStream MySQL family and retains the signed official 8.4 LTS packages and `mysql-selinux`. The targeted AppStream exclusion is persistent, including for subsequent DNF updates. Other AppStream packages remain available. Review the exclusion manually if changing database vendors; the uninstaller does not revert repository policies.
+When DNF aborts at the transaction test with `mysql8.4*` versus `mysql-community-*` file conflicts, v1.2.1 and later exclude the native AppStream MySQL family and retain the signed official 8.4 LTS packages and `mysql-selinux`. The targeted AppStream exclusion is persistent, including for subsequent DNF updates. Other AppStream packages remain available. Review the exclusion manually if changing database vendors; the uninstaller does not revert repository policies.
 
 If and only if the earlier installation stopped at the exact known v1.2.0 line-375 RPM transaction-test failure, use the new release checkout and run:
 
@@ -800,7 +819,7 @@ See [TESTING.md](TESTING.md) for inherited and release-specific validation and k
 
 ## Repository maintenance and update reports
 
-v1.2.1 retains GitHub Actions workflows for Bash syntax, embedded code validation, ShellCheck, AlmaLinux 10.3 CLI smoke tests, Gitleaks and a weekly upstream version report. These are repository automation, not additional services on the Laravel host. ShellCheck errors block CI; warnings are advisory until reviewed and addressed. GitHub-hosted CI does not perform a privileged server installation. Gitleaks scans the fetched history and checkout with findings redacted; no credentials or report artifacts are intentionally published. The checkout action is pinned to a commit, while the AlmaLinux and Gitleaks containers are version-tagged, not digest-pinned. See [TESTING.md](TESTING.md) for execution status and limitations.
+v1.2.2 retains GitHub Actions workflows for Bash syntax, embedded code validation, ShellCheck, AlmaLinux 10.3 CLI smoke tests, Gitleaks and a weekly upstream version report. These are repository automation, not additional services on the Laravel host. ShellCheck errors block CI; warnings are advisory until reviewed and addressed. GitHub-hosted CI does not perform a privileged server installation. Gitleaks scans the fetched history and checkout with findings redacted; no credentials or report artifacts are intentionally published. The checkout action is pinned to a commit, while the AlmaLinux and Gitleaks containers are version-tagged, not digest-pinned. See [TESTING.md](TESTING.md) for execution status and limitations.
 
 ```bash
 bash check-updates.sh

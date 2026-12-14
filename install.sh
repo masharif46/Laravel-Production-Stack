@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Laravel Production Stack v1.2.1 - fresh-host installer for AlmaLinux 10.3 / Laravel 13.
+# Laravel Production Stack v1.2.2 - fresh-host installer for AlmaLinux 10.3 / Laravel 13.
 # Traffic-first public-IP deployment; optional standard Cloudflare CDN/WAF.
 # No Zero Trust/Tunnel. Optional monitoring has cgroup v2 resource ceilings.
 # Review before running. Installs services, updates packages and changes firewall/SELinux policy.
@@ -10,7 +10,7 @@ umask 027
 export LC_ALL=C
 
 if [[ ${1:-} == --version && $# -eq 1 ]]; then
-    printf 'Laravel Production Stack v1.2.1\n'
+    printf 'Laravel Production Stack v1.2.2\n'
     exit 0
 fi
 
@@ -68,10 +68,12 @@ BACKUP_KEY=/root/.laravel-restic-password
 
 usage() {
     cat <<'EOF'
-Laravel Production Stack v1.2.1 - fresh AlmaLinux 10.3 server installer (x86_64 or aarch64, 8 GB RAM minimum; tuned for 8 vCPU / 16 GB RAM).
+Laravel Production Stack v1.2.2 - fresh AlmaLinux 10.3 server installer (x86_64 or aarch64, 8 GB RAM minimum; tuned for 8 vCPU / 16 GB RAM).
   sudo bash install.sh  # prompts for domain and email; direct HTTPS, no Cloudflare
   sudo env DOMAIN=example.com TLS_EMAIL=admin@example.com bash install.sh
   sudo bash install.sh --resume  # resume preparation or continue after standalone preflight
+  sudo bash install.sh --check-security-recovery  # inspect the specific v1.2.1 lint failure
+  sudo bash install.sh --recover-security-files  # one-time recovery after a snapshot
   bash preflight.sh --check  # read-only readiness report
   sudo bash preflight.sh --prepare  # prepare host only, save settings
   bash install.sh --check-updates  # report upstream tags without installing
@@ -124,15 +126,25 @@ EOF
 if [[ ${1:-} == --help || ${1:-} == -h ]]; then usage; exit 0; fi
 PREPARE_ONLY=0
 RESUME=0
+RECOVERY=0
+case ${1:-} in
+    --check-security-recovery) RECOVERY=1; shift;;
+    --recover-security-files) RECOVERY=2; shift;;
+esac
 if [[ ${1:-} == --prepare-only ]]; then PREPARE_ONLY=1; shift; fi
 if [[ ${1:-} == --resume && $# -eq 1 ]]; then RESUME=1; shift; fi
 [[ $# -eq 0 ]] || { usage; exit 2; }
+if (( RECOVERY != 0 && (RESUME != 0 || PREPARE_ONLY != 0) )); then usage; exit 2; fi
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 step() { printf '\n[%s] %s\n' "$(date -Is)" "$*"; }
 [[ $EUID -eq 0 ]] || fail 'Run as root via sudo.'
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 # shellcheck source=tools/prepare-host.sh
 source "$SCRIPT_DIR/tools/prepare-host.sh"
+# shellcheck source=tools/app-security-files.sh
+source "$SCRIPT_DIR/tools/app-security-files.sh"
+# shellcheck source=tools/recover-security.sh
+source "$SCRIPT_DIR/tools/recover-security.sh"
 # Validate the OS before any host changes or interactive questions.
 # shellcheck disable=SC1091
 source /etc/os-release
@@ -141,6 +153,9 @@ source /etc/os-release
 if [[ $RESUME == 1 ]]; then
     prep_load
     for key in "${!resume_admin[@]}"; do printf -v "$key" '%s' "${resume_admin[$key]}"; done
+elif (( RECOVERY != 0 )); then
+    recovery_state
+    if [[ -t 0 && -z $TLS_EMAIL ]]; then read -r -p 'Email for TLS certificate renewal notices: ' TLS_EMAIL; fi
 elif [[ -e $PREP_STATE || -L $PREP_STATE ]]; then
     fail 'Preparation state exists. Use bash install.sh --resume; do not start over.'
 else
@@ -209,6 +224,7 @@ fi
 for controller in cpu memory; do
     grep -qw "$controller" /sys/fs/cgroup/cgroup.controllers || fail "Missing cgroup controller: $controller"
 done
+if (( RECOVERY == 0 )); then
 [[ ! -e $STATE && ! -e $APP_DIR && ! -e $ROOT_CNF ]] || fail 'Previous installation or app detected. Do not rerun; inspect state/log or restore the snapshot.'
 # Prevent a renamed installer from treating a previous private-bundle host as fresh.
 for legacy in /var/lib/classifieds-installer /var/www/classifieds /root/.classifieds-mysql-root.cnf; do
@@ -229,6 +245,7 @@ if [[ $INSTALL_MONITORING == 1 ]]; then ports+=(3000 3100 9096 12345); fi
 for port in "${ports[@]}"; do
     if ss -H -ltn "sport = :$port" | grep -q .; then fail "TCP port $port is in use."; fi
 done
+fi # fresh-host conflict checks
 RAM_MB=$(awk '/^MemTotal:/ {printf "%d", $2/1024}' /proc/meminfo)
 (( RAM_MB >= 7000 )) || fail 'V1 production profile requires at least 8 GB nominal RAM.'
 FREE_MB=$(df -Pm /var | awk 'END {print $4}')
@@ -283,7 +300,7 @@ if [[ -n $TLS_EMAIL && -z $CF_DNS_CREDENTIALS ]]; then
     printf 'Direct HTTP-01: DNS resolves; verify public A/AAAA and provider ingress TCP 80/443 before continuing.\n'
 fi
 if [[ $BACKUP_ENABLED == 1 ]]; then
-    prepare_backup_mount
+    if (( RECOVERY == 0 )); then prepare_backup_mount; fi
     [[ -d /backup && ! -L /backup && $(stat -c %u /backup) == 0 ]] || fail 'Prepare a root-owned /backup mount; no formatting is performed.'
     (( (8#$(stat -c %a /backup) & 0022) == 0 )) || fail '/backup is group/world writable.'
     mountpoint -q /backup || fail '/backup is not mounted. Refusing to use the root disk.'
@@ -300,6 +317,15 @@ BUILD_JOBS=$(nproc)
 (( BUILD_JOBS >= 1 )) || BUILD_JOBS=1
 (( BUILD_JOBS <= 8 )) || BUILD_JOBS=8
 
+if (( RECOVERY != 0 )); then
+    recovery_check
+    if (( RECOVERY == 1 )); then
+        printf '%s\n' 'Check only. No application files or services changed. Take a snapshot before recovery.'
+        exit 0
+    fi
+    recovery_begin
+    APP_SCHEME=https
+else
 prepare_host
 [[ $(getenforce) == Enforcing ]] || fail 'Host preparation did not establish SELinux enforcing mode.'
 prep_phase ready
@@ -310,10 +336,11 @@ if [[ $PREPARE_ONLY == 1 ]]; then
 fi
 # Preserve a partial application marker once the non-resumable provisioning phase starts.
 install -d -m 0700 "$STATE"
-( umask 077; printf '1\n' > "$STATE/version"; printf '1.2.1\n' > "$STATE/release"; printf '%s\n' "$DOMAIN" > "$STATE/domain" )
+( umask 077; printf '1\n' > "$STATE/version"; printf '1.2.2\n' > "$STATE/release"; printf '%s\n' "$DOMAIN" > "$STATE/domain" )
 prep_finish
 if [[ $BACKUP_ENABLED == 1 ]]; then ( umask 077; printf '%s\n' "$BACKUP_UUID" > "$STATE/backup-uuid" ); fi
 install -m 0600 /dev/null "$LOG"
+fi # preparation versus recovery
 exec > >(tee -a "$LOG") 2>&1
 WORK=$(mktemp -d /var/tmp/laravel-install.XXXXXXXX)
 trap 'rc=$?; if (( rc != 0 )); then printf "\nInstallation stopped (exit %s, line %s). Inspect %s; do not blindly rerun.\n" "$rc" "$LINENO" "$LOG" >&2; fi' ERR
@@ -322,6 +349,7 @@ fetch() { curl --proto '=https' --proto-redir '=https' -fSL --retry 3 --connect-
 new_password() { printf 'Aa1!%s' "$(openssl rand -hex 32)"; }
 app() { (cd "$APP_DIR" && runuser -u "$APP_USER" -- "$@"); }
 
+if (( RECOVERY == 0 )); then
 step 'Installing application repositories and dependencies'
 dnf -y install dnf-plugins-core ca-certificates curl gnupg2 openssl git unzip tar gzip \
     gcc gcc-c++ make openssl-devel systemd-devel tcl python3 acl \
@@ -783,6 +811,9 @@ cat > "$APP_DIR/resources/views/components/turnstile.blade.php" <<'BLADE'
 <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
 @endonce
 BLADE
+fi # initial provisioning; a validated recovery resumes immediately below
+step 'Verifying generated application security-file ownership and readability'
+security_files_permissions
 # Do not invent application endpoints: the fresh Laravel skeleton has no login,
 # search, listing, or contact routes. Apply named middleware when implementing them.
 for f in config/cache.php config/database.php config/laravel_security.php bootstrap/app.php bootstrap/providers.php app/Providers/LaravelSecurityServiceProvider.php app/Http/Middleware/VerifyTurnstile.php; do
@@ -2082,7 +2113,7 @@ umask 077
 export LC_ALL=C GOMAXPROCS=2 GOMEMLIMIT=512MiB
 
 if [[ ${1:-} == --version && $# -eq 1 ]]; then
-    printf 'Laravel Production Stack v1.2.1\n'
+    printf 'Laravel Production Stack v1.2.2\n'
     exit 0
 fi
 STATE=/var/lib/laravel-installer
@@ -2206,7 +2237,7 @@ umask 077
 export LC_ALL=C GOMAXPROCS=2 GOMEMLIMIT=512MiB
 
 if [[ ${1:-} == --version && $# -eq 1 ]]; then
-    printf 'Laravel Production Stack v1.2.1\n'
+    printf 'Laravel Production Stack v1.2.2\n'
     exit 0
 fi
 repo=/backup/laravel-restic
