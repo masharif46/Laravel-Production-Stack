@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.7] - 2026-12-15
+
+- Fix the observed v1.2.6 Node.js 26 startup failure (`libatomic.so.1` missing) by installing the AlmaLinux runtime RPMs `libatomic`, `libgcc` and `libstdc++` before downloading/extracting Node.
+- Check dynamic linkage and distinguish loader/execution failures from actual version mismatches. Validate Node and npm before publishing the managed links.
+- Add runtime failure regression tests and target-VM verification. Preserve Node 26.15.0/npm 11.21.3, other package selections and the guarded clean-reset flow for partial installations. Shared OS libraries are retained on removal.
+- No automatic resume from the v1.2.6 Node checkpoint: use the existing clean reset on a dedicated disposable host, then install this release. No live EL10 installation or hosted CI verification performed here.
+
 ## [1.2.6] - 2026-12-15
 
 - Pin official Node.js 26.15.0 LTS and bundled npm 11.21.3; verify architecture-specific archive hashes and runtime versions. Do not install distro Node/npm alongside it.

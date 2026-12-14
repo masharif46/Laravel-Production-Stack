@@ -1,5 +1,11 @@
 # Validation record — Laravel Production Stack
 
+## v1.2.7 Node.js runtime dependency fix (2026-12-15)
+
+- Operator's v1.2.6 AlmaLinux 10.3 log confirmed successful MySQL 8.4.13.1/PHP/Nginx RPM transactions, all embedded PHP checks and official Node archive checksum, followed by loader failure for `libatomic.so.1`. AlmaLinux 10.3 BaseOS `libatomic` provides that shared library: https://rpmfind.net/linux/RPM/almalinux/10.3/baseos/x86_64/libatomic-14.4.1-5.el10_3.alma.3.x86_64.html .
+- 75 local Python tests passed: 67 inherited and eight new Node runtime checks (successful execution with intended PATH, missing library, linkage inspection failure, execution failure, Node/npm version mismatch, npm execution failure, and provisioning order/shared-library preservation). The new tests use isolated executable and ldd fixtures; no RPMs are installed or removed by them. Bash syntax/help/version, embedded helper equality and six Bash/eight Python/three PHP embedded checks passed.
+- No actual Node 26 binary execution, libatomic RPM transaction, partial clean reset on EL10, live installation, npm frontend build, hosted CI or Gitleaks run in this environment. The operator must verify on the disposable staging host. No new upstream package selections were made.
+
 ## v1.2.6 Node.js 26 runtime (2026-12-15)
 
 - Official Node.js 26.15.0 LTS release announcement (2026-12-09) supplies the pinned SHA-256 digests for Linux x64 and arm64 archives. Bundled npm 11.21.3 is checked at installation. Source: https://nodejs.org/en/blog/release/v26.15.0/ and https://nodejs.org/en/download/archive/v26.15.0.

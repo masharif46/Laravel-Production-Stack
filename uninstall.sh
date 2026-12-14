@@ -9,7 +9,7 @@ umask 077
 export LC_ALL=C
 
 if [[ ${1:-} == --version && $# -eq 1 ]]; then
-    printf 'Laravel Production Stack v1.2.6\n'
+    printf 'Laravel Production Stack v1.2.7\n'
     exit 0
 fi
 
@@ -22,7 +22,7 @@ expected_uuid= backup_dir_given=0
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 usage() {
     cat <<'EOF'
-Uninstall Laravel Production Stack v1.2.6 (AlmaLinux 10, dedicated server only)
+Uninstall Laravel Production Stack v1.2.7 (AlmaLinux 10, dedicated server only)
 
   sudo bash uninstall.sh [options]
 

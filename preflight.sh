@@ -5,7 +5,7 @@ export LC_ALL=C
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 usage() {
     cat <<'HELP'
-Laravel Production Stack v1.2.6 - host preflight
+Laravel Production Stack v1.2.7 - host preflight
   bash preflight.sh [--check]   Read-only readiness report; no packages or services changed.
   sudo bash preflight.sh --prepare   Prepare host only; prompts for domain and TLS email.
   sudo bash preflight.sh --resume    Continue host preparation after a required reboot.
@@ -26,7 +26,7 @@ HELP
 }
 case ${1:---check} in
     --help|-h) [[ $# == 1 ]] || exit 2; usage; exit 0;;
-    --version) [[ $# == 1 ]] || exit 2; printf 'Laravel Production Stack v1.2.6\n'; exit 0;;
+    --version) [[ $# == 1 ]] || exit 2; printf 'Laravel Production Stack v1.2.7\n'; exit 0;;
     --prepare) [[ $# == 1 ]] || exit 2; exec bash "$ROOT/install.sh" --prepare-only;;
     --resume) [[ $# == 1 ]] || exit 2; exec bash "$ROOT/install.sh" --prepare-only --resume;;
     --check) [[ $# -le 1 ]] || exit 2;;
@@ -41,7 +41,7 @@ review() { printf '[PREPARE] %s\n' "$*"; pending=$((pending+1)); }
 block() { printf '[BLOCK]   %s\n' "$*"; blockers=$((blockers+1)); }
 setting=${BACKUP_ENABLED:-1}
 case $setting in 0|1) ;; *) block 'BACKUP_ENABLED must be 0 or 1.';; esac
-printf 'Laravel Production Stack v1.2.6 - read-only preflight\n\n'
+printf 'Laravel Production Stack v1.2.7 - read-only preflight\n\n'
 if [[ $EUID == 0 ]]; then ok 'Root access'; else review 'Run as root for complete service and disk inspection.'; fi
 if [[ -r /etc/os-release ]]; then
     # shellcheck disable=SC1091

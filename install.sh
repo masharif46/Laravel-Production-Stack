@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Laravel Production Stack v1.2.6 - fresh-host installer for AlmaLinux 10.3 / Laravel 13.
+# Laravel Production Stack v1.2.7 - fresh-host installer for AlmaLinux 10.3 / Laravel 13.
 # Traffic-first public-IP deployment; optional standard Cloudflare CDN/WAF.
 # No Zero Trust/Tunnel. Optional monitoring has cgroup v2 resource ceilings.
 # Review before running. Installs services, updates packages and changes firewall/SELinux policy.
@@ -10,7 +10,7 @@ umask 027
 export LC_ALL=C
 
 if [[ ${1:-} == --version && $# -eq 1 ]]; then
-    printf 'Laravel Production Stack v1.2.6\n'
+    printf 'Laravel Production Stack v1.2.7\n'
     exit 0
 fi
 
@@ -70,7 +70,7 @@ BACKUP_KEY=/root/.laravel-restic-password
 
 usage() {
     cat <<'EOF'
-Laravel Production Stack v1.2.6 - fresh AlmaLinux 10.3 server installer (x86_64 or aarch64, 8 GB RAM minimum; tuned for 8 vCPU / 16 GB RAM).
+Laravel Production Stack v1.2.7 - fresh AlmaLinux 10.3 server installer (x86_64 or aarch64, 8 GB RAM minimum; tuned for 8 vCPU / 16 GB RAM).
   sudo bash install.sh  # prompts for domain and email; direct HTTPS, no Cloudflare
   sudo env DOMAIN=example.com TLS_EMAIL=admin@example.com bash install.sh
   sudo bash install.sh --resume  # resume preparation or continue after standalone preflight
@@ -164,6 +164,8 @@ source "$SCRIPT_DIR/tools/service-config.sh"
 source "$SCRIPT_DIR/tools/nginx-service.sh"
 # shellcheck source=tools/recover-nginx.sh
 source "$SCRIPT_DIR/tools/recover-nginx.sh"
+# shellcheck source=tools/node-runtime.sh
+source "$SCRIPT_DIR/tools/node-runtime.sh"
 # Validate the OS before any host changes or interactive questions.
 # shellcheck disable=SC1091
 source /etc/os-release
@@ -365,7 +367,7 @@ if [[ $PREPARE_ONLY == 1 ]]; then
 fi
 # Preserve a partial application marker once the non-resumable provisioning phase starts.
 install -d -m 0700 "$STATE"
-( umask 077; printf '1\n' > "$STATE/version"; printf '1.2.6\n' > "$STATE/release"; printf '%s\n' "$DOMAIN" > "$STATE/domain" )
+( umask 077; printf '1\n' > "$STATE/version"; printf '1.2.7\n' > "$STATE/release"; printf '%s\n' "$DOMAIN" > "$STATE/domain" )
 prep_finish
 if [[ $BACKUP_ENABLED == 1 ]]; then ( umask 077; printf '%s\n' "$BACKUP_UUID" > "$STATE/backup-uuid" ); fi
 install -m 0600 /dev/null "$LOG"
@@ -461,6 +463,11 @@ if [[ $CLOUDFLARE_ONLY == 1 ]]; then
 fi
 systemctl enable --now chronyd
 
+step 'Installing Node.js runtime libraries from AlmaLinux repositories'
+# Upstream Node binaries are not RPMs and do not declare RPM dependencies.
+# Keep these shared libraries installed during stack removal.
+dnf -y install libatomic libgcc libstdc++
+
 step 'Installing official checksum-pinned Node.js 26 LTS and bundled npm'
 # Published in the upstream v26.15.0 signed SHASUMS (2026-12-09).
 case $(uname -m) in
@@ -476,10 +483,11 @@ fetch "https://nodejs.org/dist/v${NODE_VERSION}/$node_file" "$WORK/$node_file"
 printf '%s  %s\n' "$node_sha" "$WORK/$node_file" | sha256sum --check --strict
 install -d -m 0755 /opt/laravel-node
 ( umask 022; tar --extract --xz --file="$WORK/$node_file" --directory=/opt/laravel-node --strip-components=1 --no-same-owner --no-same-permissions )
+restorecon -RF /opt/laravel-node
+# Validate the checksum-verified executable before publishing managed links.
+verify_node_runtime /opt/laravel-node "$NODE_VERSION" "$NPM_VERSION"
 for tool in node npm npx; do ln -s "/opt/laravel-node/bin/$tool" "/usr/local/bin/$tool"; done
-restorecon -RF /opt/laravel-node /usr/local/bin/node /usr/local/bin/npm /usr/local/bin/npx
-[[ $(/usr/local/bin/node --version) == "v$NODE_VERSION" ]] || fail 'Wrong Node.js release.'
-[[ $(env PATH=/usr/local/bin:/usr/bin:/bin /usr/local/bin/npm --version) == "$NPM_VERSION" ]] || fail 'Wrong bundled npm release.'
+restorecon -RF /usr/local/bin/node /usr/local/bin/npm /usr/local/bin/npx
 
 step 'Installing checksum-verified Composer 2 and compiling Valkey 9.2.2'
 fetch https://getcomposer.org/installer "$WORK/composer-setup.php"
@@ -2194,7 +2202,7 @@ umask 077
 export LC_ALL=C GOMAXPROCS=2 GOMEMLIMIT=512MiB
 
 if [[ ${1:-} == --version && $# -eq 1 ]]; then
-    printf 'Laravel Production Stack v1.2.6\n'
+    printf 'Laravel Production Stack v1.2.7\n'
     exit 0
 fi
 STATE=/var/lib/laravel-installer
@@ -2318,7 +2326,7 @@ umask 077
 export LC_ALL=C GOMAXPROCS=2 GOMEMLIMIT=512MiB
 
 if [[ ${1:-} == --version && $# -eq 1 ]]; then
-    printf 'Laravel Production Stack v1.2.6\n'
+    printf 'Laravel Production Stack v1.2.7\n'
     exit 0
 fi
 repo=/backup/laravel-restic

@@ -32,6 +32,10 @@ env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/r
     DOMAIN=lps-integration.test ALLOW_HTTP_TEST=1 CLOUDFLARE_ONLY=0 CLOUDFLARE_PROXY=0 \
     BACKUP_ENABLED=1 INSTALL_MONITORING=0 INSTALL_CROWDSEC=0 AUTO_SECURITY_UPDATES=0 \
     bash install.sh
+# Verify the installed upstream runtime and its shared libraries on the target VM.
+source tools/node-runtime.sh
+verify_node_runtime /opt/laravel-node 26.15.0 11.21.3
+rpm -q libatomic libgcc libstdc++
 for unit in nginx php-fpm mysqld valkey@durable valkey@cache laravel-queue laravel-scheduler.timer laravel-backup.timer laravel-traffic-report.timer; do
     systemctl is-active --quiet "$unit" || fail "Inactive $unit"
 done
