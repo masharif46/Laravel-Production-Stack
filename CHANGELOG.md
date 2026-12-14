@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.2.3] - 2026-12-15
+
+- Fix Nginx include ordering: define log formats and rate-limit zones before the default HTTP server references them. Recognize both historical and corrected filenames during uninstall.
+- Give the MySQL service read access to its generated tuning file, validate as the MySQL account, and assert actual loopback listeners and runtime performance settings before application provisioning.
+- Make the nonsecret PHP ini readable by application CLI workers; preserve restricted permissions for application and database secrets.
+- Add a guarded recovery mode for the observed v1.2.2 pre-Nginx-start failure after Laravel migrations/build. Preserve state, log, existing key, database and Valkey. Reject changed generated configs and later-stage deployments.
+- Add Nginx configuration and checkpoint regressions including a real isolated `nginx -t` reproduction. No live AlmaLinux recovery or production deployment claimed.
+
 ## [1.2.2] - 2026-12-15
 
 - Set generated Laravel security PHP and Blade files to root-owned, application-group-readable mode 0640 before lint/autoload. This fixes the v1.2.1 `Could not open input file: config/laravel_security.php` failure.

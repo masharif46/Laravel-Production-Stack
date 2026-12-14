@@ -8,7 +8,7 @@ umask 077
 export LC_ALL=C
 
 if [[ ${1:-} == --version && $# -eq 1 ]]; then
-    printf 'Laravel Production Stack v1.2.2\n'
+    printf 'Laravel Production Stack v1.2.3\n'
     exit 0
 fi
 
@@ -19,7 +19,7 @@ BACKUP_PARENT=/backup
 apply=0 purge=0 tools=0 partial=0 yes=0 purge_cert=0
 usage() {
     cat <<'EOF'
-Uninstall Laravel Production Stack v1.2.2 (AlmaLinux 10, dedicated server only)
+Uninstall Laravel Production Stack v1.2.3 (AlmaLinux 10, dedicated server only)
 
   sudo bash uninstall.sh [options]
 
@@ -140,7 +140,7 @@ done
 unit_files+=(/etc/systemd/system/valkey@.service /etc/systemd/system/nginx.service.d/laravel-origin.conf /etc/systemd/system/nginx.service.d/laravel-performance.conf)
 custom=(
     "${unit_files[@]}"
-    /etc/nginx/conf.d/00-laravel-default.conf /etc/nginx/conf.d/00-laravel-tls-default.conf
+    /etc/nginx/conf.d/00-laravel-default.conf /etc/nginx/conf.d/10-laravel-default.conf /etc/nginx/conf.d/00-laravel-tls-default.conf
     /etc/nginx/conf.d/01-laravel-traffic.conf /etc/nginx/conf.d/laravel.conf
     /etc/nginx/snippets/laravel-app.conf /etc/nginx/snippets/laravel-acme.conf
     /etc/nginx/snippets/laravel-aop.conf /etc/nginx/snippets/laravel-traffic.conf

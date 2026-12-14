@@ -20,7 +20,7 @@ jobs:
       - name: Install lint tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends shellcheck php-cli
+          sudo apt-get install -y --no-install-recommends shellcheck php-cli nginx
       - name: Non-destructive tests
         run: |
           bash tests/smoke.sh
@@ -31,7 +31,7 @@ jobs:
         run: |
           shellcheck --version
           scripts=(install.sh uninstall.sh backup.sh restore.sh check-updates.sh preflight.sh tests/*.sh tools/*.sh)
-          shellcheck --severity=warning "${scripts[@]}" || echo 'Review ShellCheck warning/error output below; warnings are advisory in v1.2.2.'
+          shellcheck --severity=warning "${scripts[@]}" || echo 'Review ShellCheck warning/error output below; warnings are advisory in v1.2.3.'
           shellcheck --severity=error "${scripts[@]}"
   almalinux-smoke:
     name: AlmaLinux 10.3 CLI smoke (no services)

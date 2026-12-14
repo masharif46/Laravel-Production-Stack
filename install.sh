@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Laravel Production Stack v1.2.2 - fresh-host installer for AlmaLinux 10.3 / Laravel 13.
+# Laravel Production Stack v1.2.3 - fresh-host installer for AlmaLinux 10.3 / Laravel 13.
 # Traffic-first public-IP deployment; optional standard Cloudflare CDN/WAF.
 # No Zero Trust/Tunnel. Optional monitoring has cgroup v2 resource ceilings.
 # Review before running. Installs services, updates packages and changes firewall/SELinux policy.
@@ -10,7 +10,7 @@ umask 027
 export LC_ALL=C
 
 if [[ ${1:-} == --version && $# -eq 1 ]]; then
-    printf 'Laravel Production Stack v1.2.2\n'
+    printf 'Laravel Production Stack v1.2.3\n'
     exit 0
 fi
 
@@ -68,12 +68,14 @@ BACKUP_KEY=/root/.laravel-restic-password
 
 usage() {
     cat <<'EOF'
-Laravel Production Stack v1.2.2 - fresh AlmaLinux 10.3 server installer (x86_64 or aarch64, 8 GB RAM minimum; tuned for 8 vCPU / 16 GB RAM).
+Laravel Production Stack v1.2.3 - fresh AlmaLinux 10.3 server installer (x86_64 or aarch64, 8 GB RAM minimum; tuned for 8 vCPU / 16 GB RAM).
   sudo bash install.sh  # prompts for domain and email; direct HTTPS, no Cloudflare
   sudo env DOMAIN=example.com TLS_EMAIL=admin@example.com bash install.sh
   sudo bash install.sh --resume  # resume preparation or continue after standalone preflight
   sudo bash install.sh --check-security-recovery  # inspect the specific v1.2.1 lint failure
   sudo bash install.sh --recover-security-files  # one-time recovery after a snapshot
+  sudo bash install.sh --check-nginx-recovery  # inspect the specific v1.2.2 log-format failure
+  sudo bash install.sh --recover-nginx-config  # continue after a snapshot, preserving key/data
   bash preflight.sh --check  # read-only readiness report
   sudo bash preflight.sh --prepare  # prepare host only, save settings
   bash install.sh --check-updates  # report upstream tags without installing
@@ -130,6 +132,8 @@ RECOVERY=0
 case ${1:-} in
     --check-security-recovery) RECOVERY=1; shift;;
     --recover-security-files) RECOVERY=2; shift;;
+    --check-nginx-recovery) RECOVERY=3; shift;;
+    --recover-nginx-config) RECOVERY=4; shift;;
 esac
 if [[ ${1:-} == --prepare-only ]]; then PREPARE_ONLY=1; shift; fi
 if [[ ${1:-} == --resume && $# -eq 1 ]]; then RESUME=1; shift; fi
@@ -145,6 +149,10 @@ source "$SCRIPT_DIR/tools/prepare-host.sh"
 source "$SCRIPT_DIR/tools/app-security-files.sh"
 # shellcheck source=tools/recover-security.sh
 source "$SCRIPT_DIR/tools/recover-security.sh"
+# shellcheck source=tools/service-config.sh
+source "$SCRIPT_DIR/tools/service-config.sh"
+# shellcheck source=tools/recover-nginx.sh
+source "$SCRIPT_DIR/tools/recover-nginx.sh"
 # Validate the OS before any host changes or interactive questions.
 # shellcheck disable=SC1091
 source /etc/os-release
@@ -154,7 +162,7 @@ if [[ $RESUME == 1 ]]; then
     prep_load
     for key in "${!resume_admin[@]}"; do printf -v "$key" '%s' "${resume_admin[$key]}"; done
 elif (( RECOVERY != 0 )); then
-    recovery_state
+    if (( RECOVERY >= 3 )); then nginx_recovery_state; else recovery_state; fi
     if [[ -t 0 && -z $TLS_EMAIL ]]; then read -r -p 'Email for TLS certificate renewal notices: ' TLS_EMAIL; fi
 elif [[ -e $PREP_STATE || -L $PREP_STATE ]]; then
     fail 'Preparation state exists. Use bash install.sh --resume; do not start over.'
@@ -317,7 +325,15 @@ BUILD_JOBS=$(nproc)
 (( BUILD_JOBS >= 1 )) || BUILD_JOBS=1
 (( BUILD_JOBS <= 8 )) || BUILD_JOBS=8
 
-if (( RECOVERY != 0 )); then
+if (( RECOVERY >= 3 )); then
+    nginx_recovery_check
+    if (( RECOVERY == 3 )); then
+        printf '%s\n' 'Check only. No application files or services changed. Take a snapshot before recovery.'
+        exit 0
+    fi
+    nginx_recovery_begin
+    APP_SCHEME=https
+elif (( RECOVERY != 0 )); then
     recovery_check
     if (( RECOVERY == 1 )); then
         printf '%s\n' 'Check only. No application files or services changed. Take a snapshot before recovery.'
@@ -336,7 +352,7 @@ if [[ $PREPARE_ONLY == 1 ]]; then
 fi
 # Preserve a partial application marker once the non-resumable provisioning phase starts.
 install -d -m 0700 "$STATE"
-( umask 077; printf '1\n' > "$STATE/version"; printf '1.2.2\n' > "$STATE/release"; printf '%s\n' "$DOMAIN" > "$STATE/domain" )
+( umask 077; printf '1\n' > "$STATE/version"; printf '1.2.3\n' > "$STATE/release"; printf '%s\n' "$DOMAIN" > "$STATE/domain" )
 prep_finish
 if [[ $BACKUP_ENABLED == 1 ]]; then ( umask 077; printf '%s\n' "$BACKUP_UUID" > "$STATE/backup-uuid" ); fi
 install -m 0600 /dev/null "$LOG"
@@ -529,6 +545,8 @@ restorecon -F /usr/local/bin/valkey-{server,cli,benchmark,check-aof,check-rdb}
 restorecon -RF /etc/valkey /var/lib/valkey
 systemctl daemon-reload
 systemctl enable --now valkey@durable.service valkey@cache.service
+verify_private_listener 6379
+verify_private_listener 6380
 [[ $(VALKEYCLI_AUTH="$DURABLE_PASS" /usr/local/bin/valkey-cli -h 127.0.0.1 -p 6379 ping) == PONG ]] || fail 'Durable Valkey check failed.'
 [[ $(VALKEYCLI_AUTH="$CACHE_PASS" /usr/local/bin/valkey-cli -h 127.0.0.1 -p 6380 ping) == PONG ]] || fail 'Cache Valkey check failed.'
 
@@ -563,8 +581,11 @@ max-heap-table-size=32M
 temptable-max-ram=256M
 performance-schema=ON
 EOF
-mysqld --validate-config --user=mysql
+mysql_config_permissions
+runuser -u mysql -- mysqld --validate-config
 systemctl enable --now mysqld
+verify_private_listener 3306
+[[ -z $(ss -H -ltn 'sport = :33060') ]] || fail 'Unexpected MySQL X Protocol listener.'
 TEMP_PASS=$(awk '/temporary password is generated for root@localhost:/ {p=$NF} END{print p}' /var/log/mysqld.log)
 [[ -n $TEMP_PASS ]] || fail 'MySQL temporary password not found in /var/log/mysqld.log.'
 MYSQL_ROOT_PASS=$(new_password)
@@ -590,6 +611,7 @@ CREATE USER '$DB_USER'@'127.0.0.1' IDENTIFIED BY '$DB_PASS';
 GRANT ALL PRIVILEGES ON \`$DB_NAME\`.* TO '$DB_USER'@'127.0.0.1';
 SQL
 mysql --defaults-extra-file="$ROOT_CNF" --batch --skip-column-names -e 'SELECT VERSION();'
+verify_mysql_runtime
 
 step 'Creating a Laravel 13 application and compiling frontend assets'
 useradd --system --user-group --create-home --home-dir /var/lib/laravel-app --shell /sbin/nologin "$APP_USER"
@@ -812,6 +834,7 @@ cat > "$APP_DIR/resources/views/components/turnstile.blade.php" <<'BLADE'
 @endonce
 BLADE
 fi # initial provisioning; a validated recovery resumes immediately below
+if (( RECOVERY < 3 )); then
 step 'Verifying generated application security-file ownership and readability'
 security_files_permissions
 # Do not invent application endpoints: the fresh Laravel skeleton has no login,
@@ -912,6 +935,7 @@ opcache.validate_timestamps = 1
 opcache.revalidate_freq = 2
 opcache.jit = disable
 EOF
+php_config_permissions
 php-fpm -t
 systemctl enable --now php-fpm
 
@@ -1000,7 +1024,8 @@ EOF
 # Nginx may chown log files to its worker user on reopen; preserve group access.
 # The log directory itself is not writable by the web user.
 
-cat > /etc/nginx/conf.d/00-laravel-default.conf <<'EOF'
+# The log formats and rate-limit zones in 01-laravel-traffic.conf must be parsed first.
+cat > /etc/nginx/conf.d/10-laravel-default.conf <<'EOF'
 server {
     listen 80 default_server;
     listen [::]:80 default_server;
@@ -1086,6 +1111,13 @@ server {
     include /etc/nginx/snippets/laravel-app.conf;
 }
 EOF
+fi
+fi # nginx recovery resumes below; no repeated migrations, key generation, or log creation
+if (( RECOVERY >= 3 )); then
+    step 'Correcting Nginx configuration order and PHP CLI ini readability'
+    mv -- /etc/nginx/conf.d/00-laravel-default.conf /etc/nginx/conf.d/10-laravel-default.conf
+    restorecon -F /etc/nginx/conf.d/10-laravel-default.conf
+    php_config_permissions
 fi
 # Install origin filtering before the first Nginx listener is activated.
 if [[ $CLOUDFLARE_PROXY == 1 ]]; then
@@ -2113,7 +2145,7 @@ umask 077
 export LC_ALL=C GOMAXPROCS=2 GOMEMLIMIT=512MiB
 
 if [[ ${1:-} == --version && $# -eq 1 ]]; then
-    printf 'Laravel Production Stack v1.2.2\n'
+    printf 'Laravel Production Stack v1.2.3\n'
     exit 0
 fi
 STATE=/var/lib/laravel-installer
@@ -2237,7 +2269,7 @@ umask 077
 export LC_ALL=C GOMAXPROCS=2 GOMEMLIMIT=512MiB
 
 if [[ ${1:-} == --version && $# -eq 1 ]]; then
-    printf 'Laravel Production Stack v1.2.2\n'
+    printf 'Laravel Production Stack v1.2.3\n'
     exit 0
 fi
 repo=/backup/laravel-restic
