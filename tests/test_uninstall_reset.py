@@ -46,7 +46,7 @@ class ResetTests(unittest.TestCase):
         self.packages.write_text('restic\n')
         (self.root/'preflight.sh').write_text('printf "fixture preflight\\n"; exit "${PREFLIGHT_EXIT:-0}"\n')
         src=(ROOT/'uninstall.sh').read_text()
-        src=re.sub(r'(?<![\w.])/(?:var|root|etc|usr/local|backup|run)(?=/|\b)',
+        src=re.sub(r'(?<![\w.])/(?:var|root|etc|usr/local|backup|run|opt)(?=/|\b)',
                    lambda m: str(self.root)+m.group(), src)
         src=src.replace('[[ $EUID -eq 0 ]] || fail \'Run with sudo (root is required to inspect the install).\'', ': # test-only UID simulation')
         prefix=r'''
@@ -136,6 +136,39 @@ rm(){
         self.assertEqual(list(self.backup.iterdir()),[self.unrelated])
         self.assertEqual((self.unrelated/'keep').read_text(),'keep')
         self.assertEqual(self.packages.read_text(),'')
+
+    def make_node(self):
+        prefix=self.root/'opt/laravel-node'
+        (prefix/'bin').mkdir(parents=True)
+        links=self.root/'usr/local/bin'
+        links.mkdir(parents=True)
+        for name in ('node','npm','npx'):
+            (prefix/'bin'/name).write_text('fixture runtime')
+            (links/name).symlink_to(prefix/'bin'/name)
+        (links/'unrelated-tool').write_text('keep')
+        return prefix, links
+
+    def test_reset_removes_managed_node_and_links_only(self):
+        prefix,links=self.make_node()
+        r=self.run_reset('--uninstall','--clean-reset',input_text=CONFIRM)
+        self.assertEqual(r.returncode,0,r.stdout+r.stderr)
+        self.assertFalse(prefix.exists())
+        for name in ('node','npm','npx'):
+            self.assertFalse((links/name).is_symlink())
+        self.assertEqual((links/'unrelated-tool').read_text(),'keep')
+
+    def test_reset_refuses_mounted_node_before_mutation(self):
+        prefix,links=self.make_node()
+        r=self.run_reset('--uninstall','--clean-reset',input_text=CONFIRM,EXTRA_MOUNT=str(prefix/'bin'))
+        self.assertNotEqual(r.returncode,0)
+        self.assertIn('Mounted Node.js directory',r.stderr)
+        self.assert_preserved(); self.assertFalse(self.log.exists())
+
+    def test_standard_uninstall_keeps_node(self):
+        prefix,links=self.make_node()
+        r=self.run_reset('--uninstall','--yes')
+        self.assertEqual(r.returncode,0,r.stdout+r.stderr)
+        self.assertTrue(prefix.exists()); self.assertTrue((links/'npm').is_symlink())
 
     def test_uuid_mismatch_no_mutation(self):
         r=self.run_reset('--uninstall','--clean-reset','--backup-uuid','wrong',input_text=CONFIRM)

@@ -71,7 +71,9 @@ def collect():
     numeric(release)
     source = (ROOT / "install.sh").read_text()
     nginx, valkey, prom = [pin(source, k) for k in ("NGINX_VERSION", "VALKEY_VERSION", "PROM_VERSION")]
+    node = pin(source, "NODE_VERSION")
     components = [
+        ("Node.js", "nodejs/node", "v", "26", node),
         ("Nginx", "nginx/nginx", "release-", ".".join(nginx.split(".")[:2]), nginx),
         ("Valkey", "valkey-io/valkey", "", ".".join(valkey.split(".")[:2]), valkey),
         ("PHP", "php/php-src", "php-", "8.5", None),

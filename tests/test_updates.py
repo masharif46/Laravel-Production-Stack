@@ -34,7 +34,7 @@ class UpdateTests(unittest.TestCase):
     def test_all_network_failures_are_not_success(self):
         with patch.object(u, 'get_json', side_effect=URLError('offline')):
             rows = u.collect()
-            self.assertEqual(len(rows), 8)
+            self.assertEqual(len(rows), 9)
             self.assertTrue(all(r['status'] == 'unavailable' for r in rows))
 
     def test_no_project_release(self):
@@ -49,7 +49,7 @@ class UpdateTests(unittest.TestCase):
                 return {'tag_name': 'v' + '.'.join(current), 'draft': False, 'prerelease': False}
             prefix = path.split('/tags/')[-1]
             # Fixture uses the exact requested numeric prefix.
-            version = prefix + ('1.0' if prefix in ('v13.', '2.') else '99')
+            version = prefix + ('1.0' if prefix in ('v13.', 'v26.', '2.') else '99')
             return [{'ref': 'refs/tags/' + version}]
         with patch.object(u, 'get_json', side_effect=response):
             rows = u.collect()

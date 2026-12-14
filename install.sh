@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Laravel Production Stack v1.2.5 - fresh-host installer for AlmaLinux 10.3 / Laravel 13.
+# Laravel Production Stack v1.2.6 - fresh-host installer for AlmaLinux 10.3 / Laravel 13.
 # Traffic-first public-IP deployment; optional standard Cloudflare CDN/WAF.
 # No Zero Trust/Tunnel. Optional monitoring has cgroup v2 resource ceilings.
 # Review before running. Installs services, updates packages and changes firewall/SELinux policy.
@@ -10,7 +10,7 @@ umask 027
 export LC_ALL=C
 
 if [[ ${1:-} == --version && $# -eq 1 ]]; then
-    printf 'Laravel Production Stack v1.2.5\n'
+    printf 'Laravel Production Stack v1.2.6\n'
     exit 0
 fi
 
@@ -22,6 +22,8 @@ fi
 
 NGINX_VERSION=1.30.9
 VALKEY_VERSION=9.2.2
+NODE_VERSION=26.15.0
+NPM_VERSION=11.21.3
 VALKEY_SHA256=3f9c5968701a17f16497f77396e2d1ea658c65533a455a0584d7d93fb6c072c8
 MYSQL_REPO_RPM=mysql84-community-release-el10-3.noarch.rpm
 APP_DIR=/var/www/laravel
@@ -68,7 +70,7 @@ BACKUP_KEY=/root/.laravel-restic-password
 
 usage() {
     cat <<'EOF'
-Laravel Production Stack v1.2.5 - fresh AlmaLinux 10.3 server installer (x86_64 or aarch64, 8 GB RAM minimum; tuned for 8 vCPU / 16 GB RAM).
+Laravel Production Stack v1.2.6 - fresh AlmaLinux 10.3 server installer (x86_64 or aarch64, 8 GB RAM minimum; tuned for 8 vCPU / 16 GB RAM).
   sudo bash install.sh  # prompts for domain and email; direct HTTPS, no Cloudflare
   sudo env DOMAIN=example.com TLS_EMAIL=admin@example.com bash install.sh
   sudo bash install.sh --resume  # resume preparation or continue after standalone preflight
@@ -247,10 +249,10 @@ if (( RECOVERY == 0 )); then
 for legacy in /var/lib/classifieds-installer /var/www/classifieds /root/.classifieds-mysql-root.cnf; do
     [[ ! -e $legacy && ! -L $legacy ]] || fail 'Legacy installation detected. Use its original tools and migrate on a fresh host.'
 done
-for path in /var/lib/mysql /var/lib/valkey /etc/valkey /etc/nginx /etc/php-fpm.d; do
-    [[ ! -e $path ]] || fail "Existing service path: $path. Use a fresh host."
+for path in /var/lib/mysql /var/lib/valkey /etc/valkey /etc/nginx /etc/php-fpm.d /opt/laravel-node /usr/local/bin/node /usr/local/bin/npm /usr/local/bin/npx; do
+    [[ ! -e $path && ! -L $path ]] || fail "Existing service path: $path. Use a fresh host."
 done
-for pkg in nginx php-fpm mysql-server mysql8.4 mysql8.4-server mysql8.4-common mysql8.4-errmsg mysql-community-server mysql-community-client mariadb-server valkey redis; do
+for pkg in nginx php-fpm mysql-server mysql8.4 mysql8.4-server mysql8.4-common mysql8.4-errmsg mysql-community-server mysql-community-client mariadb-server valkey redis nodejs nodejs-npm npm; do
     if rpm -q "$pkg" >/dev/null 2>&1; then fail "Already installed: $pkg"; fi
 done
 for account in "$APP_USER" laravel-build valkey; do
@@ -363,7 +365,7 @@ if [[ $PREPARE_ONLY == 1 ]]; then
 fi
 # Preserve a partial application marker once the non-resumable provisioning phase starts.
 install -d -m 0700 "$STATE"
-( umask 077; printf '1\n' > "$STATE/version"; printf '1.2.5\n' > "$STATE/release"; printf '%s\n' "$DOMAIN" > "$STATE/domain" )
+( umask 077; printf '1\n' > "$STATE/version"; printf '1.2.6\n' > "$STATE/release"; printf '%s\n' "$DOMAIN" > "$STATE/domain" )
 prep_finish
 if [[ $BACKUP_ENABLED == 1 ]]; then ( umask 077; printf '%s\n' "$BACKUP_UUID" > "$STATE/backup-uuid" ); fi
 install -m 0600 /dev/null "$LOG"
@@ -375,7 +377,7 @@ trap 'rc=$?; if (( rc != 0 )); then printf "\nInstallation stopped (exit %s, lin
 trap 'rm -rf -- "$WORK"' EXIT
 fetch() { curl --proto '=https' --proto-redir '=https' -fSL --retry 3 --connect-timeout 20 "$1" -o "$2"; }
 new_password() { printf 'Aa1!%s' "$(openssl rand -hex 32)"; }
-app() { (cd "$APP_DIR" && runuser -u "$APP_USER" -- "$@"); }
+app() { (cd "$APP_DIR" && runuser -u "$APP_USER" -- env PATH=/usr/local/bin:/usr/bin:/bin "$@"); }
 
 if (( RECOVERY == 0 )); then
 step 'Installing application repositories and dependencies'
@@ -438,7 +440,7 @@ dnf config-manager --save --setopt='appstream.excludepkgs=mysql8.4*' appstream
 dnf -y --exclude='mysql8.4*' install "nginx-${NGINX_VERSION}" mysql-community-server mysql-selinux \
     php-cli php-fpm php-common php-mysqlnd php-mbstring php-xml php-gd \
     php-intl php-bcmath php-process php-soap php-pecl-zip php-pecl-redis6 \
-    php-pecl-imagick nodejs npm
+    php-pecl-imagick xz
 [[ $(nginx -v 2>&1) == "nginx version: nginx/$NGINX_VERSION" ]] || fail 'Wrong Nginx release.'
 php -r 'exit(PHP_MAJOR_VERSION===8 && PHP_MINOR_VERSION===5 ? 0 : 1);' || fail 'Wrong PHP branch.'
 php -r 'foreach (["ctype","curl","dom","fileinfo","filter","hash","mbstring","openssl","pcre","PDO","pdo_mysql","session","tokenizer","xml","zip","intl","bcmath","gd","imagick","redis","Zend OPcache"] as $e) {if(!extension_loaded($e)){fwrite(STDERR,"Missing PHP extension: $e\n");exit(1);}}'
@@ -458,6 +460,26 @@ if [[ $CLOUDFLARE_ONLY == 1 ]]; then
     if nft list table inet laravel_origin >/dev/null 2>&1; then fail 'Existing laravel_origin firewall table.'; fi
 fi
 systemctl enable --now chronyd
+
+step 'Installing official checksum-pinned Node.js 26 LTS and bundled npm'
+# Published in the upstream v26.15.0 signed SHASUMS (2026-12-09).
+case $(uname -m) in
+    x86_64) node_arch=x64; node_sha=8cca2e7a67e8e7d21ba7929638b18c5ad1c77a3229c1105b687dd1522b7c3fc6;;
+    aarch64) node_arch=arm64; node_sha=9e5b85bcf94d014fa1790a3215f9d72974ad5832fa9f9b9459fa01d415fd30af;;
+    *) fail 'Unsupported Node.js architecture.';;
+esac
+node_file="node-v${NODE_VERSION}-linux-${node_arch}.tar.xz"
+for path in /opt/laravel-node /usr/local/bin/node /usr/local/bin/npm /usr/local/bin/npx; do
+    [[ ! -e $path && ! -L $path ]] || fail "Existing Node.js path: $path"
+done
+fetch "https://nodejs.org/dist/v${NODE_VERSION}/$node_file" "$WORK/$node_file"
+printf '%s  %s\n' "$node_sha" "$WORK/$node_file" | sha256sum --check --strict
+install -d -m 0755 /opt/laravel-node
+( umask 022; tar --extract --xz --file="$WORK/$node_file" --directory=/opt/laravel-node --strip-components=1 --no-same-owner --no-same-permissions )
+for tool in node npm npx; do ln -s "/opt/laravel-node/bin/$tool" "/usr/local/bin/$tool"; done
+restorecon -RF /opt/laravel-node /usr/local/bin/node /usr/local/bin/npm /usr/local/bin/npx
+[[ $(/usr/local/bin/node --version) == "v$NODE_VERSION" ]] || fail 'Wrong Node.js release.'
+[[ $(env PATH=/usr/local/bin:/usr/bin:/bin /usr/local/bin/npm --version) == "$NPM_VERSION" ]] || fail 'Wrong bundled npm release.'
 
 step 'Installing checksum-verified Composer 2 and compiling Valkey 9.2.2'
 fetch https://getcomposer.org/installer "$WORK/composer-setup.php"
@@ -979,6 +1001,13 @@ LimitNOFILE=65536
 EOF
 systemctl daemon-reload
 if [[ -f /etc/nginx/conf.d/default.conf ]]; then mv /etc/nginx/conf.d/default.conf "$STATE/nginx-default.conf"; fi
+# Remi ships an unused default upstream pointing at the disabled www pool.
+if [[ -e /etc/nginx/conf.d/php-fpm.conf || -L /etc/nginx/conf.d/php-fpm.conf ]]; then
+    [[ -f /etc/nginx/conf.d/php-fpm.conf && ! -L /etc/nginx/conf.d/php-fpm.conf ]] || fail 'Unsafe vendor PHP-FPM Nginx configuration.'
+    [[ $(rpm -qf --qf '%{NAME}' /etc/nginx/conf.d/php-fpm.conf) == php-fpm ]] || fail 'Unexpected PHP-FPM Nginx configuration owner.'
+    python3 -c 'import re,sys; s=open(sys.argv[1]).read(); sys.exit(0 if re.sub(r"\s+", "", re.sub(r"(?m)#.*$", "", s)) == "upstreamphp-fpm{serverunix:/run/php-fpm/www.sock;}" else 1)' /etc/nginx/conf.d/php-fpm.conf || fail 'Modified vendor PHP-FPM upstream; review manually.'
+    mv /etc/nginx/conf.d/php-fpm.conf "$STATE/nginx-php-fpm.conf"
+fi
 install -d -m 0755 /var/lib/letsencrypt/.well-known/acme-challenge
 semanage fcontext -a -t httpd_sys_content_t '/var/lib/letsencrypt(/.*)?'
 restorecon -RF /var/lib/letsencrypt /etc/nginx /etc/php-fpm.d
@@ -2165,7 +2194,7 @@ umask 077
 export LC_ALL=C GOMAXPROCS=2 GOMEMLIMIT=512MiB
 
 if [[ ${1:-} == --version && $# -eq 1 ]]; then
-    printf 'Laravel Production Stack v1.2.5\n'
+    printf 'Laravel Production Stack v1.2.6\n'
     exit 0
 fi
 STATE=/var/lib/laravel-installer
@@ -2289,7 +2318,7 @@ umask 077
 export LC_ALL=C GOMAXPROCS=2 GOMEMLIMIT=512MiB
 
 if [[ ${1:-} == --version && $# -eq 1 ]]; then
-    printf 'Laravel Production Stack v1.2.5\n'
+    printf 'Laravel Production Stack v1.2.6\n'
     exit 0
 fi
 repo=/backup/laravel-restic
@@ -2454,8 +2483,8 @@ mysql --defaults-extra-file="$ROOT_CNF" -Nse 'SELECT VERSION();'
 /usr/local/bin/valkey-server --version
 app php artisan --version
 app /usr/local/bin/composer --version
-node --version
-npm --version
+app node --version
+app npm --version
 unset DB_PASS DURABLE_PASS CACHE_PASS
 printf '%s\n' "$DOMAIN" > "$STATE/complete"
 chmod 0600 "$STATE/complete"
@@ -2480,6 +2509,7 @@ V1 queue workers: $QUEUE_WORKERS; MySQL background IO capacity: $IO_CAP / $IO_MA
 Encrypted local backups: $BACKUP_ENABLED (/backup/laravel-restic; nightly 03:15 Asia/Dhaka)
 Backup CLI: sudo laravel-backup --list; recovery: sudo laravel-restore --help
 Automatic security advisory updates: $AUTO_SECURITY_UPDATES (no reboot)
+Node.js upstream archive, Valkey and Composer: review and apply security updates separately from DNF.
 Runtime database least privilege: $DB_RUNTIME_LEAST_PRIVILEGE (migrations need maintenance grants)
 External encrypted off-site replication and restore drills are still required.
 Cloudflare proxy IP restoration: $CLOUDFLARE_PROXY

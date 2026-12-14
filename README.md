@@ -2,7 +2,7 @@
 
 **Automated Laravel server provisioning for AlmaLinux — performance, security, traffic analytics and encrypted backups.**
 
-![Version](https://img.shields.io/badge/version-1.2.5-blue)
+![Version](https://img.shields.io/badge/version-1.2.6-blue)
 ![AlmaLinux](https://img.shields.io/badge/AlmaLinux-10.3-0f4266)
 ![Laravel](https://img.shields.io/badge/Laravel-13-FF2D20)
 ![PHP](https://img.shields.io/badge/PHP-8.5-777BB4)
@@ -16,11 +16,11 @@
 A traffic-first Bash toolkit for provisioning a dedicated AlmaLinux 10.3 server for Laravel applications: marketplaces, e-commerce, SaaS, business websites and APIs. It installs and configures Nginx, PHP-FPM, MySQL, Valkey, private GoAccess and bot reports, optional standard Cloudflare integration, and encrypted Restic backups. Direct HTTPS without a CDN or API token is the default. The installer prepares a minimal AlmaLinux host automatically. Optional infrastructure monitoring is disabled by default, leaving more resources for the application.
 
 > [!IMPORTANT]
-> **v1.2.5 is a fresh-server installer, not an in-place upgrade or a finished Laravel application.** Run only on a dedicated, fresh AlmaLinux 10.3 server, except for the documented narrow v1.2.1, v1.2.2 and v1.2.3 recovery paths. Review the scripts before executing them as root, take a provider snapshot and retain emergency console access. Local validation has been completed; live deployment, real backup recovery and application load testing remain necessary. See [TESTING.md](TESTING.md).
+> **v1.2.6 is a fresh-server installer, not an in-place upgrade or a finished Laravel application.** Run only on a dedicated, fresh AlmaLinux 10.3 server, except for the documented narrow v1.2.1, v1.2.2 and v1.2.3 recovery paths. Review the scripts before executing them as root, take a provider snapshot and retain emergency console access. Local validation has been completed; live deployment, real backup recovery and application load testing remain necessary. See [TESTING.md](TESTING.md).
 
 ## Recovery from the v1.2.3 Nginx service-start failure
 
-If the **fresh v1.2.3 installation** passed `nginx -t` but systemd reported `Job for nginx.service failed because the service did not take the steps required by its unit configuration.` followed by the line-1246 installer error, do not uninstall or regenerate the application. v1.2.5 adds a guarded continuation for this exact default direct-HTTPS/backup checkpoint. It also corrects the earlier fresh-host traffic-directory guard, which rejected an expected directory before Nginx recovery could inspect it.
+If the **fresh v1.2.3 installation** passed `nginx -t` but systemd reported `Job for nginx.service failed because the service did not take the steps required by its unit configuration.` followed by the line-1246 installer error, do not uninstall or regenerate the application. v1.2.4 introduced a guarded continuation for this exact default direct-HTTPS/backup checkpoint. It also corrects the earlier fresh-host traffic-directory guard, which rejected an expected directory before Nginx recovery could inspect it.
 
 The new Nginx drop-in uses `Type=exec` and `daemon off;` with no systemd `PIDFile` dependency, validates configuration under the same command-line options, relabels known paths, and checks the local HTTP bootstrap response and HTTP-01 webroot before opening web ingress. It keeps the vendor service file and Nginx master PID file, but systemd tracks the actual foreground master. This avoids forking/PID-file readiness problems; the precise cause of the reported server failure remains unconfirmed without its journal. It will not bypass SELinux, silently remove PID files, kill unrelated processes or ignore service startup failures.
 
@@ -163,7 +163,7 @@ sha256sum -c SHA256SUMS
 bash install.sh --version
 ```
 
-Already cloned? Review your working tree, then use `git pull --ff-only origin main` rather than cloning again. Review the exact commit, source and CI/secret-scanning results before running as root. If published, pin the reviewed tag `v1.2.5` using `git checkout --detach v1.2.5`. Verify the manifest after checkout. Checksums detect accidental changes, not publisher authenticity. Do not pipe remote code into a root shell. You can also obtain the release ZIP when published on the [Releases page](https://github.com/masharif46/Laravel-Production-Stack/releases).
+Already cloned? Review your working tree, then use `git pull --ff-only origin main` rather than cloning again. Review the exact commit, source and CI/secret-scanning results before running as root. If published, pin the reviewed tag `v1.2.6` using `git checkout --detach v1.2.6`. Verify the manifest after checkout. Checksums detect accidental changes, not publisher authenticity. Do not pipe remote code into a root shell. You can also obtain the release ZIP when published on the [Releases page](https://github.com/masharif46/Laravel-Production-Stack/releases).
 
 ### 3. Optional standalone preflight (recommended for a first deployment)
 
@@ -267,7 +267,7 @@ Use the full [acceptance checklist](#post-installation-acceptance-checklist) and
 | [`LICENSE`](LICENSE) | MIT license |
 | [`SHA256SUMS`](SHA256SUMS) | Release file integrity checks |
 
-One dedicated Laravel application per server is supported. The application directory is fixed to `/var/www/laravel`; the service account, database name and database user are `laravel` in v1.2.5. The `laravel-*` namespace is shared by all scripts. Example marketplace limiters are scaffolding; adapt them to your application routes. Existing installations using older namespaces are not automatically migrated.
+One dedicated Laravel application per server is supported. The application directory is fixed to `/var/www/laravel`; the service account, database name and database user are `laravel` in v1.2.6. The `laravel-*` namespace is shared by all scripts. Example marketplace limiters are scaffolding; adapt them to your application routes. Existing installations using older namespaces are not automatically migrated.
 
 ## Stack and operating priorities
 
@@ -278,7 +278,7 @@ One dedicated Laravel application per server is supported. The application direc
 | PHP | PHP 8.5 branch, Remi packages and PHP-FPM |
 | Database | MySQL Community 8.4 LTS repository |
 | Valkey | 9.2.2, source-built, separate durable and cache instances |
-| App | Fresh Laravel 13 skeleton, Composer 2, Node.js/npm |
+| App | Fresh Laravel 13 skeleton, Composer 2, Node.js 26.15.0 LTS/npm 11.21.3 |
 | Web traffic | GoAccess, structured Nginx logs, Python bot analyzer |
 | Security | Firewalld, SELinux contexts, rate-limit scaffolding, Turnstile scaffolding |
 | TLS/CDN | Let's Encrypt HTTP-01 by default; optional Cloudflare DNS-01/CDN/WAF |
@@ -326,7 +326,7 @@ Only a single domain is configured automatically. Additional hostnames such as `
 - Fresh AlmaLinux 10.3 minimal VPS, static public IPv4 (IPv6 optional), working DNS, internet and systemd/cgroup v2. This is a full replacement installer, NOT an in-place upgrade. It refuses an existing application or service directories. Snapshot first. Do not bypass existing-installation safeguards to force a reinstall. A separate backup disk, root-owned and not group/world-writable, is required by default. Keep its persistent mount in `/etc/fstab` and verify `findmnt --mountpoint /backup`. The installer enables and verifies SELinux enforcing before application provisioning; a disabled/permissive host may require reboot/resume and audit review.
 - Minimum 8 GB nominal RAM and two vCPU; the target is 16 GB/8 vCPU. Optional CrowdSec needs additional headroom; optional full monitoring requires 16 GB nominal RAM, at least 4 vCPU and 30 GiB free in `/var`. Prefer a separate monitoring VPS under heavy traffic.
 - Default: GoAccess, bot analysis, private reports, 5-minute reporting, daily aggregate snapshots, Nginx and Laravel rate limiting in observation/route-scaffolding mode. CrowdSec and Grafana/Prometheus/Loki/Alloy are OFF unless explicitly requested. Matomo and Google Search Console are external, not installed. No Zero Trust, Cloudflare Tunnel or cloudflared.
-- Software selections in v1.2.5: Nginx 1.30.9, Valkey 9.2.2 and optional Prometheus 3.13.7 LTS are pinned; PHP 8.5, MySQL 8.4 LTS, Laravel 13 and Composer 2 resolve compatible stable packages. GoAccess uses EPEL, optional CrowdSec/Grafana/Loki/Alloy use vendor RPMs. These are release selections, not a claim that all versions are currently the latest. Review new security patches and vendor key rotation before deployment; no new comprehensive upstream security audit was performed for this release.
+- Software selections in v1.2.6: Nginx 1.30.9, Valkey 9.2.2, Node.js 26.15.0 (bundled npm 11.21.3), and optional Prometheus 3.13.7 LTS are pinned; PHP 8.5, MySQL 8.4 LTS, Laravel 13 and Composer 2 resolve compatible stable packages. GoAccess uses EPEL, optional CrowdSec/Grafana/Loki/Alloy use vendor RPMs. These are release selections, not a claim that all versions are currently the latest. Review new security patches and vendor key rotation before deployment; no new comprehensive upstream security audit was performed for this release.
 - Choose the correct active firewalld zone and SSH port. Retain your provider emergency console, an open SSH session and a tested second SSH connection. The installer never revokes existing SSH rules. Restrict them separately only after verifying access. Configure provider-level DDoS protection, SSH filtering, backups and IPv6 ingress as appropriate.
 
 ## Install — optional: public IP + standard Cloudflare (no Tunnel)
@@ -548,7 +548,7 @@ Verify your domain in Google Search Console, submit your application's sitemap, 
 
 ## Validation scope
 
-v1.2.5 adds explicit clean reset uninstallation. v1.2.4 adds foreground Nginx supervision, local HTTP readiness, diagnostics and a guarded v1.2.3 recovery. v1.2.3 fixes Nginx configuration ordering and MySQL/PHP configuration readability, adds a second narrow checkpoint recovery, retains the v1.2.2 security-file correction, retains the v1.2.1 mixed-MySQL-RPM fix, and retains the v1.2.0 standalone preflight check/prepare/resume interface, automated host preparation, direct-HTTPS-first instructions, reboot/resume and fresh-host lint handling. It retains the v1.1.0 CI, report-only update checker, production tuning, backup format and upstream pins. Release-specific and inherited local checks are distinguished in [TESTING.md](TESTING.md). The installed application is a Laravel framework scaffold, not a finished business application. No live AlmaLinux 10.3 deployment, certificate issuance, SELinux enforcement exercise, real database recovery, production load test, actual Restic repository operation or provider firewall test was performed here. Mocked/syntax tests do not prove server compatibility. Test a fresh staging VPS and restore an actual backup before production. External Cloudflare settings, SSH policy, off-site replication, payment/email and real application routes must be configured by you.
+v1.2.6 adds Node.js 26 LTS and vendor PHP-FPM upstream archival. v1.2.5 added explicit clean reset uninstallation. v1.2.4 adds foreground Nginx supervision, local HTTP readiness, diagnostics and a guarded v1.2.3 recovery. v1.2.3 fixes Nginx configuration ordering and MySQL/PHP configuration readability, adds a second narrow checkpoint recovery, retains the v1.2.2 security-file correction, retains the v1.2.1 mixed-MySQL-RPM fix, and retains the v1.2.0 standalone preflight check/prepare/resume interface, automated host preparation, direct-HTTPS-first instructions, reboot/resume and fresh-host lint handling. It retains the v1.1.0 CI, report-only update checker, production tuning, backup format and upstream pins. Release-specific and inherited local checks are distinguished in [TESTING.md](TESTING.md). The installed application is a Laravel framework scaffold, not a finished business application. No live AlmaLinux 10.3 deployment, certificate issuance, SELinux enforcement exercise, real database recovery, production load test, actual Restic repository operation or provider firewall test was performed here. Mocked/syntax tests do not prove server compatibility. Test a fresh staging VPS and restore an actual backup before production. External Cloudflare settings, SSH policy, off-site replication, payment/email and real application routes must be configured by you.
 
 ## Post-installation acceptance checklist
 
@@ -733,7 +733,7 @@ Validate row counts, foreign keys, login, listing reads, images and all critical
 
 The uninstaller independently creates a private **unencrypted** cold archive before removal. Unlike regular Restic snapshots, it may be large (raw MySQL, Valkey and other files). Default destination `/backup` must be mounted with matching UUID; check capacity and select another secure mounted disk via `--backup-dir` if needed. It preserves the encrypted repository and password even with `--purge-data`, and keeps Restic installed. A cold archive contains secrets (including a copy of the repo key where present); keep it root-only, encrypt before transferring. The archive integrity check is not a tested restore. The backup and restore tools are also shipped in this bundle so they remain accessible after uninstall. Take an independent provider snapshot before destructive operations.
 
-## Uninstall v1.2.5 — read this entire section before removal
+## Uninstall v1.2.6 — read this entire section before removal
 
 The bundled `uninstall.sh` is for a dedicated v1 server, not a shared host or another version. It requires root, AlmaLinux 10, a booted systemd host and a trusted installer state directory. Its default mode is read-only. It stops and disables services before creating the cold backup, so an actual uninstall causes downtime even if data will be kept. A failed backup or aborted DNF transaction can leave services stopped. Take a VPS snapshot and plan a maintenance window first. Do not run the installer and uninstaller simultaneously.
 
@@ -881,7 +881,7 @@ See [TESTING.md](TESTING.md) for inherited and release-specific validation and k
 
 ## Repository maintenance and update reports
 
-v1.2.5 retains GitHub Actions workflows for Bash syntax, embedded code validation, ShellCheck, AlmaLinux 10.3 CLI smoke tests, Gitleaks and a weekly upstream version report. These are repository automation, not additional services on the Laravel host. ShellCheck errors block CI; warnings are advisory until reviewed and addressed. GitHub-hosted CI does not perform a privileged server installation. Gitleaks scans the fetched history and checkout with findings redacted; no credentials or report artifacts are intentionally published. The checkout action is pinned to a commit, while the AlmaLinux and Gitleaks containers are version-tagged, not digest-pinned. See [TESTING.md](TESTING.md) for execution status and limitations.
+v1.2.6 retains GitHub Actions workflows for Bash syntax, embedded code validation, ShellCheck, AlmaLinux 10.3 CLI smoke tests, Gitleaks and a weekly upstream version report. These are repository automation, not additional services on the Laravel host. ShellCheck errors block CI; warnings are advisory until reviewed and addressed. GitHub-hosted CI does not perform a privileged server installation. Gitleaks scans the fetched history and checkout with findings redacted; no credentials or report artifacts are intentionally published. The checkout action is pinned to a commit, while the AlmaLinux and Gitleaks containers are version-tagged, not digest-pinned. See [TESTING.md](TESTING.md) for execution status and limitations.
 
 ```bash
 bash check-updates.sh
@@ -901,3 +901,7 @@ The v1 state marker, service namespace and backup tags are unchanged from v1.0.0
 - Review [CONTRIBUTING.md](CONTRIBUTING.md) before submitting changes. Review [SECURITY.md](SECURITY.md) for the private vulnerability reporting procedure rather than publicly disclosing exploitable details.
 - See [CHANGELOG.md](CHANGELOG.md) and [Releases](https://github.com/masharif46/Laravel-Production-Stack/releases) for version information. Update `SHA256SUMS` when release files change.
 - **License:** [MIT](LICENSE) for the project source and documentation, subject to the copyright-holder's authority to license them. Third-party software retains its respective licenses.
+
+### Node.js 26 runtime
+
+Fresh installations use the official Node.js v26.15.0 archive with architecture-specific pinned SHA-256 from the upstream release announcement, not the distro Node 22 RPM. The dedicated `/opt/laravel-node` directory and managed links in `/usr/local/bin` are removed by `--remove-shared-tools` or `--clean-reset`. Node is used for frontend builds; review new security patches and refresh the pinned version and digests manually. Historical checkpoint recovery retains its original Node runtime. PHP remains on the tested 8.5 branch; moving to 8.6 requires extension and application compatibility testing.

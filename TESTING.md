@@ -1,5 +1,11 @@
 # Validation record — Laravel Production Stack
 
+## v1.2.6 Node.js 26 runtime (2026-12-15)
+
+- Official Node.js 26.15.0 LTS release announcement (2026-12-09) supplies the pinned SHA-256 digests for Linux x64 and arm64 archives. Bundled npm 11.21.3 is checked at installation. Source: https://nodejs.org/en/blog/release/v26.15.0/ and https://nodejs.org/en/download/archive/v26.15.0.
+- 67 local Python tests passed (64 inherited plus three managed-Node uninstallation regressions). The new fixture checks clean reset of the dedicated runtime and exact links, refusal of a nested mount, and preservation in standard uninstall. Bash syntax/help/version checks, embedded script equality and six Bash/eight Python/three PHP static checks passed.
+- The actual Node archive download, SELinux operation, native npm/Vite build on EL10, RPM transaction and complete installation were not performed here. PHP 8.5, MySQL 8.4 LTS and EPEL packages remain on their supported distribution tracks; upstream PHP 8.6, Restic 0.20.0 and Certbot 5.11.0 are not substituted automatically. Live staging verification and manual upstream archive security updates are required.
+
 ## v1.2.5 clean-reset regression record (2026-12-15)
 
 - The operator's v1.2.4 full purge and separate backup cleanup reported zero preflight blockers; this is real operator evidence for the previous manual workflow, not a live test of v1.2.5.

@@ -9,7 +9,7 @@ umask 077
 export LC_ALL=C
 
 if [[ ${1:-} == --version && $# -eq 1 ]]; then
-    printf 'Laravel Production Stack v1.2.5\n'
+    printf 'Laravel Production Stack v1.2.6\n'
     exit 0
 fi
 
@@ -22,7 +22,7 @@ expected_uuid= backup_dir_given=0
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 usage() {
     cat <<'EOF'
-Uninstall Laravel Production Stack v1.2.5 (AlmaLinux 10, dedicated server only)
+Uninstall Laravel Production Stack v1.2.6 (AlmaLinux 10, dedicated server only)
 
   sudo bash uninstall.sh [options]
 
@@ -191,7 +191,20 @@ custom=(
 )
 if (( monitor )); then custom+=(/etc/systemd/system/system-laravelmonitoring.slice /etc/systemd/system/grafana-server.service.d/laravel.conf /etc/grafana/provisioning/datasources/laravel.yml /etc/grafana/provisioning/dashboards/laravel.yml /etc/yum.repos.d/laravel-grafana.repo /usr/local/bin/prometheus /usr/local/bin/promtool /usr/local/sbin/laravel-service-metrics); fi
 if (( crowd )); then custom+=(/etc/systemd/system/crowdsec.service.d/laravel-resources.conf /etc/crowdsec/acquis.d/laravel.yaml /etc/yum.repos.d/laravel-crowdsec.repo); fi
-if (( tools )); then custom+=(/usr/local/bin/composer); fi
+if (( tools )); then
+    custom+=(/usr/local/bin/composer)
+    # Only remove the dedicated Node distribution and its exact managed links.
+    if exists /opt/laravel-node; then
+        [[ -d /opt/laravel-node && ! -L /opt/laravel-node && $(stat -c %u /opt/laravel-node) == 0 ]] || fail 'Unsafe dedicated Node.js directory.'
+        node_mounts=$(findmnt -rn -o TARGET) || fail 'Cannot inspect Node.js mountpoints.'
+        while IFS= read -r m; do [[ $m != /opt/laravel-node && $m != /opt/laravel-node/* ]] || fail "Mounted Node.js directory: $m"; done <<< "$node_mounts"
+        custom+=(/opt/laravel-node)
+    fi
+    for tool in node npm npx; do
+        link="/usr/local/bin/$tool"
+        if [[ -L $link && $(readlink "$link") == "/opt/laravel-node/bin/$tool" ]]; then custom+=("$link"); fi
+    done
+fi
 
 # These paths are retained unless --purge-data. Preserve service credentials
 # alongside the cold data so a restore does not silently lose encryption keys.
@@ -443,15 +456,20 @@ fi
 phase=configuration
 step 'Removing installer-owned units, configuration files and source-built binaries'
 # Some optional packages may leave files behind after rpm removal.
-# No rm -rf glob. The only directory on this list is the private Cloudflare
-# configuration subtree, which was backed up with the nginx directory.
+# No rm -rf glob. Only the explicitly managed Cloudflare and Node directories
+# may be recursively removed after mount checks.
 for p in "${custom[@]}"; do
-    if [[ $p == /etc/nginx/cloudflare ]]; then
+    if [[ $p == /etc/nginx/cloudflare || $p == /opt/laravel-node ]]; then
         if [[ -d $p && ! -L $p ]]; then
-            if findmnt -rn -o TARGET | awk -v p="$p" '$0==p || index($0,p"/")==1 {found=1} END {exit !found}'; then fail "Mounted Cloudflare configuration: $p"; fi
+            if findmnt -rn -o TARGET | awk -v p="$p" '$0==p || index($0,p"/")==1 {found=1} END {exit !found}'; then fail "Mounted managed directory: $p"; fi
         fi
+        [[ ! -L $p ]] || fail "Managed directory became a symlink: $p"
         rm -rf --one-file-system -- "$p"
     else
+        case "$p" in
+            /usr/local/bin/node|/usr/local/bin/npm|/usr/local/bin/npx)
+                if exists "$p"; then [[ -L $p && $(readlink "$p") == "/opt/laravel-node/bin/${p##*/}" ]] || fail "Managed Node link changed: $p"; fi;;
+        esac
         rm -f -- "$p"
     fi
 done

@@ -25,6 +25,9 @@ for svc in firewalld chronyd mysqld valkey@durable valkey@cache php-fpm nginx la
     systemctl show "$svc" -p LoadState -p ActiveState -p SubState -p Result -p MainPID --no-pager || failed=1
     if ! systemctl is-active --quiet "$svc"; then failed=1; fi
 done
+printf '\nFrontend runtime:\n'
+if command -v node >/dev/null; then node --version; else echo 'Node.js not installed'; fi
+if command -v npm >/dev/null; then npm --version; else echo 'npm not installed'; fi
 printf '\nSELinux: '; getenforce || failed=1
 printf '\nTCP listeners (local addresses only):\n'
 ss -H -ltn | awk '{print $4}'

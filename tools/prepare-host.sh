@@ -15,7 +15,7 @@ prep_load() {
     local line key value k count=0
     local -A seen=()
     prep_private
-    [[ $(prep_read "$PREP_STATE/release") == 1.2.5 ]] || fail 'Resume using the original v1.2.5 checkout.'
+    [[ $(prep_read "$PREP_STATE/release") == 1.2.6 ]] || fail 'Resume using the original v1.2.6 checkout.'
     # Verify ownership before opening the settings file.
     prep_read "$PREP_STATE/options" >/dev/null
     while IFS= read -r line; do
@@ -36,10 +36,10 @@ prep_save() {
     done
     if [[ -e $PREP_STATE || -L $PREP_STATE ]]; then
         prep_private
-        [[ $(prep_read "$PREP_STATE/release") == 1.2.5 ]] || fail 'Unexpected preparation release.'
+        [[ $(prep_read "$PREP_STATE/release") == 1.2.6 ]] || fail 'Unexpected preparation release.'
     else
         install -d -m 0700 "$PREP_STATE"
-        (umask 077; printf '1.2.5\n' > "$PREP_STATE/release")
+        (umask 077; printf '1.2.6\n' > "$PREP_STATE/release")
     fi
     (umask 077; for k in "${prep_keys[@]}"; do printf '%s=%s\n' "$k" "${!k}"; done > "$PREP_STATE/options.new"; mv -f -- "$PREP_STATE/options.new" "$PREP_STATE/options")
 }

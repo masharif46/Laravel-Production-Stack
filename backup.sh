@@ -5,7 +5,7 @@ umask 077
 export LC_ALL=C GOMAXPROCS=2 GOMEMLIMIT=512MiB
 
 if [[ ${1:-} == --version && $# -eq 1 ]]; then
-    printf 'Laravel Production Stack v1.2.5\n'
+    printf 'Laravel Production Stack v1.2.6\n'
     exit 0
 fi
 STATE=/var/lib/laravel-installer

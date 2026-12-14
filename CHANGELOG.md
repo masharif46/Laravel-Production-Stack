@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.6] - 2026-12-15
+
+- Pin official Node.js 26.15.0 LTS and bundled npm 11.21.3; verify architecture-specific archive hashes and runtime versions. Do not install distro Node/npm alongside it.
+- Extend preflight, update reporting and shared-tool removal for the dedicated Node runtime. Preserve v1.2.5 clean reset.
+- Archive the verified unused Remi PHP-FPM Nginx upstream during fresh installation.
+- Retain stable Nginx 1.30.9, Valkey 9.2.2, PHP 8.5, MySQL 8.4 LTS, Laravel 13 and Composer 2 selections. RPM and Composer branch updates resolve at installation. No live deployment performed for this release.
+
 ## [1.2.5] - 2026-12-15
 
 - Added explicit `--clean-reset` uninstallation mode for disposable dedicated hosts: full local purge, shared tool and recorded certificate removal, no new cold archive, exact recognized backup and recovery archive cleanup, Restic package/key/repository removal.
