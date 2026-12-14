@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.1.0] - 2026-12-14
+
+- Add MIT LICENSE, GitHub Actions CI (Bash syntax, embedded helper checks, Python unit tests, ShellCheck and AlmaLinux CLI smoke), Gitleaks secret scanning and weekly Dependabot GitHub Actions updates.
+- Add read-only upstream version checker (`check-updates.sh`, also `install.sh --check-updates`) and weekly scheduled report. No automatic package changes.
+- Add an explicit disposable-VM integration runner for fresh install, encrypted backup, staged recovery and uninstall preview; document its limits.
+- Update release metadata, README, security policy, release guide and checksums. Preserve the v1 installation-state marker, service namespace and Restic backup tags.
+- Keep existing production tuning, security defaults and upstream version pins unchanged. This is a fresh-host installer, not an in-place upgrade.
+- Local static/unit tests passed; hosted CI and live VM checks not run here. See TESTING.md.
+
 ## [1.0.0] - 2026-12-14
 
 Initial versioned release of Laravel Production Stack, adapted from the earlier private V4 deployment bundle.
