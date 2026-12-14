@@ -1,0 +1,39 @@
+# Local configuration and secret files
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.cnf
+*.ini
+*.secret
+*.password
+*restic-password*
+*cloudflare-token*
+*cf-credentials*
+# Generated archives, backups and data
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.sql
+*.sql.gz
+*.rdb
+*.aof
+*.log
+*.jsonl
+backup-data/
+backups/
+laravel-restic/
+.laravel-v1-stage/
+laravel-restore.*/
+laravel-uninstall-*/
+# Local build dependencies and caches
+vendor/
+node_modules/
+__pycache__/
+*.pyc
+.DS_Store

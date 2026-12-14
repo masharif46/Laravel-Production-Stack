@@ -1,0 +1,618 @@
+# Laravel Production Stack
+
+> **v1.0.0** | AlmaLinux 10.3 | Laravel 13 | Bash
+
+Automated, traffic-first Laravel server provisioning for a dedicated AlmaLinux VPS, with hardened Nginx, PHP-FPM, MySQL, Valkey, standard Cloudflare CDN/WAF integration, private traffic analytics and encrypted Restic backups. This first versioned release is adapted from the previous private V4 bundle; the software pins, hardware tuning and deployment behavior are retained. It is a fresh-server installation toolkit, not a Laravel application or a capacity guarantee.
+
+**Read this before running anything as root.** Use only on a dedicated, fresh AlmaLinux 10.3 VPS. Take a provider snapshot and retain emergency console access. Installation updates the OS and changes service, firewall and SELinux configuration. Uninstallation stops the website and can permanently delete data. Neither script is a general-purpose rollback tool. Staging validation is required before production use.
+
+## Contents
+
+| File | Purpose |
+|---|---|
+| `install.sh` | Full traffic-first installation |
+| `uninstall.sh` | Preview, backup, removal and optional data purge |
+| `backup.sh` | Same backup helper embedded in installer; scheduled encrypted Restic backups |
+| `restore.sh` | Same recovery helper embedded in installer; list, verify and stage snapshots |
+| `README.md` | Complete usage, deployment, operation, security and uninstall guide |
+| `TESTING.md` | Inherited and release-specific validation and limitations |
+| `VERSION` | Public release version |
+| `CHANGELOG.md` | Release notes |
+| `SECURITY.md` | Security guidance and private vulnerability reporting |
+| `CONTRIBUTING.md` | Contribution and validation instructions |
+| `.gitignore` | Excludes common local secrets and backup artifacts |
+| `SHA256SUMS` | SHA-256 integrity checks for the release files |
+
+## Project scope
+
+The intended repository name is `laravel-production-stack`. The first release is `v1.0.0`. The app directory, application/database account and database are fixed to `/var/www/laravel` and `laravel` in this release; the `laravel-*` namespace is shared by the scripts. One dedicated application per server is supported. Example named limiters include marketplace workflows; adapt them to your application routes. Existing private-bundle deployments and backups are not automatically renamed.
+
+## Quick start
+
+Upload `laravel-production-stack-v1.0.0.zip` to your VPS using SFTP/SCP. From the directory containing the ZIP, extract it into a new directory and review the scripts. Install `unzip` if missing (`sudo dnf install -y unzip`).
+
+```bash
+unzip laravel-production-stack-v1.0.0.zip -d laravel-production-stack
+cd laravel-production-stack
+sha256sum -c SHA256SUMS
+bash -n install.sh
+bash -n uninstall.sh
+bash install.sh --help
+bash uninstall.sh --help
+bash install.sh --version
+chmod +x *.sh
+```
+
+The checksums detect corruption or accidental changes; they are not a digital signature or independent proof of publisher identity. Do not execute a script you have not reviewed. The installer has no installation dry-run mode; use `--help` to inspect available options and a fresh staging VPS to test it. The uninstaller defaults to a read-only plan on a recognized AlmaLinux 10 host.
+
+**Recommended:** follow the Cloudflare DNS-01 installation section below with `INSTALL_MONITORING=0` and `INSTALL_CROWDSEC=0` (both defaults). No Cloudflare Zero Trust, Tunnel or cloudflared is installed. Ordinary public website visitors require no special access account.
+
+## Stack and operating priorities
+
+| Component | v1 selection |
+|---|---|
+| OS | AlmaLinux 10.3, systemd and cgroup v2 |
+| Web server | Nginx 1.30.9 (pinned) |
+| PHP | PHP 8.5 branch, Remi packages and PHP-FPM |
+| Database | MySQL Community 8.4 LTS repository |
+| Valkey | 9.2.2, source-built, separate durable and cache instances |
+| App | Fresh Laravel 13 skeleton, Composer 2, Node.js/npm |
+| Web traffic | GoAccess, structured Nginx logs, Python bot analyzer |
+| Security | Firewalld, SELinux contexts, rate-limit scaffolding, Turnstile scaffolding |
+| TLS/CDN | Optional Let's Encrypt; standard Cloudflare CDN/WAF configured by you |
+| Optional | CrowdSec, Grafana, Prometheus, Loki, Alloy (off by default) |
+| Backup | Restic, encrypted deduplicated local snapshots on `/backup` (default) |
+| External/manual | Matomo, Google Search Console, provider firewall, encrypted off-site copy |
+
+Website traffic analysis is the priority. Use 8–16 GB RAM or more and leave advanced monitoring disabled unless needed. V1 requires >=7000 MiB visible RAM, at least two vCPUs, >=20 GiB free in `/var`, and >=3500 MiB application budget after subtracting overhead. With default backups, `/backup` must be a different mounted filesystem with a UUID and >=20 GiB free. No disk is partitioned or formatted. Full monitoring additionally requires >=14000 MiB visible RAM, >=4 vCPU and >=30 GiB free in `/var`. Production storage must account for uploads, database growth, logs and backups. No claim of benchmarked capacity is made.
+
+## Installer options (environment variables)
+
+The following are passed via `sudo env NAME=value ... bash install.sh`. Replace all example domains, addresses and emails with your actual values. `DOMAIN` and `TLS_EMAIL` are mandatory for production; only explicit `ALLOW_HTTP_TEST=1` permits no TLS.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `DOMAIN` | Required | One fully qualified hostname, no URL scheme, path, wildcard or port. |
+| `TLS_EMAIL` | Required for production | Let's Encrypt account email. |
+| `ALLOW_HTTP_TEST` | `0` | Set `1` to allow isolated HTTP-only testing without TLS email. Never serve real customer traffic in this mode. |
+| `BACKUP_ENABLED` | `1` | Restic, verified separate `/backup` mount, first backup and nightly/weekly timers. `0` skips backup provisioning for testing. |
+| `FAST_STORAGE` | `1` | MySQL I/O background capacity 2000/4000. Set `0` for slow storage (200/400). |
+| `DB_RUNTIME_LEAST_PRIVILEGE` | `1` | Restrict runtime MySQL user to DML after initial migrations; `0` retains schema privileges (only deliberate exceptions). |
+| `AUTO_SECURITY_UPDATES` | `0` | `1` schedules daily `dnf upgrade --security --refresh` at 06:30 Asia/Dhaka; no automatic reboot. Review third-party advisories separately. |
+| `FIREWALL_ZONE` | `public` | Actual active firewalld zone for public interface. |
+| `SSH_PORT` | `22` | Correct management SSH port; cannot be 80/443 in Cloudflare-only mode. |
+| `SSH_ALLOW_CIDR` | Empty | One trusted IPv4/IPv6 network; adds a source-specific SSH rule, does not revoke existing rules. |
+| `CF_DNS_CREDENTIALS` | Empty | Absolute root-owned non-symlink INI file, mode 0600 or 0400, containing one scoped API token. |
+| `CLOUDFLARE_ONLY` | `auto` | `1` restricts external web ingress to Cloudflare; requires DNS-01 credentials and proxy handling. `0` disables guard. Auto enables it when credentials are supplied. |
+| `CLOUDFLARE_PROXY` | `auto` | `1` restores real client IPs from trusted Cloudflare ranges; `0` disables; auto enables for guard or AOP. |
+| `CLOUDFLARE_AOP_CA` | Empty | Absolute path to a privately generated dedicated zone/hostname AOP CA PEM. Requires TLS and matching Cloudflare-side AOP. Never use a shared Cloudflare CA. |
+| `REPORT_INTERVAL_MIN` | `5` | 5–60 minutes between completed scheduled traffic reports. |
+| `RATE_LIMIT_DRY_RUN` | `on` | Observe would-be Nginx rate-limit violations; `off` enforces. |
+| `INSTALL_CROWDSEC` | `0` | `1` installs detection; no automatic blocking bouncer. |
+| `CROWDSEC_SHARE` | `0` | `1` allows CrowdSec Central API signal sharing; initial registration may still occur at `0`. |
+| `INSTALL_MONITORING` | `0` | `1` installs private Grafana, Prometheus, Loki and Alloy with resource ceilings. |
+| `RUN_VALKEY_TESTS` | `0` | `1` runs upstream Valkey integration tests before installation. |
+
+Only a single domain is configured automatically. Additional hostnames such as `www`, API or admin subdomains require deliberate DNS, virtual host, TLS and application configuration. Keep secrets out of command-line arguments and shell history.
+
+## Before installation
+
+- Fresh AlmaLinux 10.3 minimal VPS, static public IPv4 (IPv6 optional), working DNS, internet and systemd/cgroup v2. This is a full replacement installer, NOT an in-place upgrade. It refuses an existing application or service directories. Snapshot first. Do not bypass existing-installation safeguards to force a reinstall. A separate backup disk, root-owned and not group/world-writable, is required by default. Keep its persistent mount in `/etc/fstab` and verify `findmnt --mountpoint /backup`. SELinux must already be Enforcing.
+- Minimum 8 GB nominal RAM and two vCPU; the target is 16 GB/8 vCPU. Optional CrowdSec needs additional headroom; optional full monitoring requires 16 GB nominal RAM, at least 4 vCPU and 30 GiB free in `/var`. Prefer a separate monitoring VPS under heavy traffic.
+- Default: GoAccess, bot analysis, private reports, 5-minute reporting, daily aggregate snapshots, Nginx and Laravel rate limiting in observation/route-scaffolding mode. CrowdSec and Grafana/Prometheus/Loki/Alloy are OFF unless explicitly requested. Matomo and Google Search Console are external, not installed. No Zero Trust, Cloudflare Tunnel or cloudflared.
+- Software branch selections inherited from the source bundle: Nginx 1.30.9, Valkey 9.2.2 and optional Prometheus 3.13.7 LTS are pinned; PHP 8.5, MySQL 8.4 LTS, Laravel 13 and Composer 2 resolve compatible stable packages. GoAccess uses EPEL, optional CrowdSec/Grafana/Loki/Alloy use vendor RPMs. Nginx and Valkey stable release pages were previously checked on December 14, 2026; no new upstream version or checksum audit was performed for this rebranding; review new security patches and vendor key rotation before deployment.
+- Choose the correct active firewalld zone and SSH port. Retain your provider emergency console, an open SSH session and a tested second SSH connection. The installer never revokes existing SSH rules. Restrict them separately only after verifying access. Configure provider-level DDoS protection, SSH filtering, backups and IPv6 ingress as appropriate.
+
+## Install — recommended: public IP + standard Cloudflare (no Tunnel)
+
+1. Add your real domain to Cloudflare; create a proxied (orange cloud) A record for the origin's public IPv4. Add AAAA only if the origin supports IPv6 and it is secured. Set SSL/TLS Full (strict), and configure WAF/bot policies. Bypass CDN caching for `/up` and dynamic/private routes. Before the origin is installed, a Cloudflare error is normal.
+2. Create a Cloudflare API token scoped to DNS Edit for only this zone (and any zone-read permission required for lookup). Do NOT use the Global API Key. On the server, create a root-only file and edit it without recording the token in shell history:
+
+```bash
+sudo install -m 0600 /dev/null /root/laravel-cf.ini
+sudoedit /root/laravel-cf.ini
+```
+
+File content (replace placeholder with the real secret, never post it in chat):
+
+```ini
+dns_cloudflare_api_token = YOUR_SCOPED_TOKEN
+```
+
+3. Run the installer:
+
+```bash
+chmod +x install.sh
+sudo env DOMAIN=laravel.example.com TLS_EMAIL=admin@example.com \
+  CF_DNS_CREDENTIALS=/root/laravel-cf.ini \
+  CLOUDFLARE_ONLY=1 CLOUDFLARE_PROXY=1 \
+  FAST_STORAGE=1 BACKUP_ENABLED=1 INSTALL_MONITORING=0 INSTALL_CROWDSEC=0 \
+  REPORT_INTERVAL_MIN=5 RATE_LIMIT_DRY_RUN=on \
+  bash install.sh
+```
+
+The token is copied into `/etc/letsencrypt/laravel-secrets/cloudflare.ini` mode 0600 for unattended DNS-01 renewal. Keep the renewal copy protected, rotate it in place when the token changes. Verify the Cloudflare dashboard token scope. In this mode the installer automatically enables `CLOUDFLARE_ONLY=1` and `CLOUDFLARE_PROXY=1`: it installs a dedicated nftables ingress guard alongside firewalld, validates the official Cloudflare IPv4/IPv6 ranges, restores visitor IPs, and refreshes the ranges daily. The guard covers TCP 80/443 on every external interface, not SSH or other ports; loopback remains available for health checks. A dedicated boot service is required by Nginx. The guard does not replace the provider firewall, and does not prevent upstream link saturation. Do not enable another nftables service that flushes the whole ruleset. Use the provider firewall to mirror the Cloudflare web allowlist if possible. A provider-level firewall must be maintained separately.
+
+### Direct public-IP fallback / HTTP-01 certificate
+
+If no Cloudflare API token is supplied, HTTPS uses HTTP-01 webroot renewal. Public web ports remain open and real-IP restoration defaults OFF. For a directly hosted site:
+
+```bash
+sudo env DOMAIN=laravel.example.com TLS_EMAIL=admin@example.com \
+  bash install.sh
+```
+
+If intentionally proxying Cloudflare with HTTP-01 instead, add `CLOUDFLARE_PROXY=1`; keep the public ACME path reachable and uncached. Origin ingress is not restricted by the installer in that mode. Use DNS-01 mode for a Cloudflare-only origin. `CLOUDFLARE_ONLY=0` can explicitly disable the guard even with DNS-01 credentials; specify `CLOUDFLARE_PROXY=1` if proxying. Never trust arbitrary proxy headers. Omitting TLS_EMAIL requires `ALLOW_HTTP_TEST=1` and is for isolated testing only.
+
+### Optional modules
+
+```bash
+sudo env DOMAIN=laravel.example.com TLS_EMAIL=admin@example.com \
+  CF_DNS_CREDENTIALS=/root/laravel-cf.ini \
+  INSTALL_CROWDSEC=1 INSTALL_MONITORING=1 \
+  bash install.sh
+```
+
+Use `--help` for parameters. Omit `INSTALL_MONITORING=1` unless you truly need infrastructure monitoring. Use `REPORT_INTERVAL_MIN=15` for longer intervals on busy servers. `SSH_ALLOW_CIDR=192.0.2.10/32` (example only) adds a source-specific SSH rule rather than a new broad rule; existing permissions are intentionally preserved and this is not a full SSH lockdown. `RATE_LIMIT_DRY_RUN=on` is the default. CrowdSec detects threats; no automatic bouncer is installed. `CROWDSEC_SHARE=0` disables ongoing Central API connection, though the package may perform initial registration. External crawler-list lookups do not send your access logs.
+
+## Traffic and bot analysis
+
+```bash
+sudo laravel-traffic --hours 24
+sudo laravel-traffic --hours 1 --top 30
+sudo laravel-traffic --hours 24 --json
+sudo goaccess /var/log/laravel-traffic/access.log --log-format=COMBINED
+sudo tail -F /var/log/laravel-traffic/events.jsonl
+sudo systemctl start laravel-traffic-report.service
+sudo ls -lh /var/lib/laravel-reports/
+```
+
+Private GoAccess HTML and JSON/text bot reports are scheduled 5 minutes after each previous job finishes (configurable 5–60 minutes). A report job has a 768 MiB memory ceiling, 384 MiB soft pressure threshold, 25% of one core CPU quota and low CPU/I/O weights. A busy report may exceed the intended interval, time out, or be killed; the prior report is retained for whichever individual output did not complete. Inspect its timer and timestamps. GoAccess shows a bounded snapshot of the current access log, up to 200,000 lines or 64 MiB. The bot CLI uses a bounded sample of the current/rotated JSON logs (default maximum 100,000 records); `sampled: true` indicates truncation. Neither unique IPs nor GoAccess's estimated visitors are exact people counts. The bot JSON and text reports are produced from the same scan. GoAccess is a separate snapshot; its counts can differ from bot totals. Referrers are intentionally not logged. GeoIP/countries and edge referral analytics can be reviewed in Cloudflare; no local GeoIP database is provisioned. Nginx origin reports exclude requests served solely by Cloudflare's CDN or blocked at the edge; use Cloudflare analytics for those.
+
+Reports classify Googlebot/Bingbot claims matching fresh published IP ranges separately from other claims. AI/automation user-agent strings are unverified. Suspicious behavior includes scanner paths, repeated rate-limit rejections, high error ratios, and bursts. These are review signals, not proof of malicious activity. A human-like user agent is not proof of a human. Carrier-grade NAT and corporate proxies share IPs; avoid blanket IP bans. Google/Bing IP matches use the current published range list, not historical ownership. Old/unavailable lists are never treated as verified.
+
+Report storage: `/var/lib/laravel-reports/traffic.html`, `bots.txt`, `bots.json`. Daily aggregate files under `daily/YYYY-MM-DD.json` retain up to 365 days and contain counts, not raw IP addresses or URLs. Each completed UTC day is summarized at the first successful scheduled run on the following day; missed days are not backfilled automatically. A bounded or missing log can undercount, including zero, so daily snapshots are not exact historical traffic totals. Do not add daily unique IP counts to estimate unique people. To inspect a completed UTC day in retained logs: `sudo laravel-traffic --day 2026-12-09 --json`. These are root-only. Copy the HTML securely to your computer using an authorized SSH/SFTP account; do not publish the reports under Laravel `public/`.
+
+```bash
+sudo systemctl list-timers 'laravel-*'
+sudo journalctl -u laravel-traffic-report.service -n 50 --no-pager
+sudo journalctl -u laravel-crawler-refresh.service -n 50 --no-pager
+```
+
+The access logs exclude raw query strings, referrers, request bodies, cookies and Authorization headers. Several standard token-bearing URL paths are redacted. Adapt the Nginx map to your own sensitive routes; path segments and user agents can still contain personal information. Nginx error logs and other application logs may include sensitive details; do not forward them blindly. Logrotate keeps up to 14 rotations (size thresholds checked at rotation time). Monitor disk usage and adjust retention to your legal/privacy and operational needs. The data is not anonymized; use access controls and a retention policy.
+
+## Cloudflare origin security and verification
+
+- Public IP + standard Cloudflare CDN/WAF is the intended configuration. No tunnel, Zero Trust or cloudflared. Account-side settings are not created or changed by the installer. Use proxied DNS, Full (strict), appropriate WAF/managed challenges, verified crawler exceptions, DNSSEC, and cache bypass for authenticated/private pages, contact details, `/up`, and ACME challenge paths in HTTP-01 mode.
+- Cloudflare source IP filtering does not prove that a connection belongs to YOUR Cloudflare zone. For maximum security add a dedicated zone/hostname Authenticated Origin Pulls (AOP) client certificate signed by your own dedicated CA. Install only the dedicated CA's public PEM certificate on the origin. Keep its private key offline. Configure matching AOP on Cloudflare before installation and pass `CLOUDFLARE_AOP_CA=/root/my-zone-aop-ca.pem`. The script rejects the shared/global CA and verifies direct HTTPS rejection plus public `/up` reachability. The origin stays fail-closed on AOP verification failure. Verify actual certificate provenance: script checks are not proof that you created a private CA. Do not use source IP or restored CF headers as the sole identity/authentication check.
+- The script validates fresh network lists before replacing them and uses a separate `inet laravel_origin` nft table; no global flush. If fetching or validating new ranges fails, keep the previous configuration. Updates to the nginx trust list and firewall are sequential, not a distributed atomic transaction. If an external firewall tool deletes the guard, reapply it promptly. Verify after reboots and firewalld reloads. Use provider-level allowlisting as an independent layer. Localhost is deliberately exempt from the filter, for administration and pre-AOP health tests.
+- In the recommended DNS-01 mode, certificate issuance and renewal use the API token and do not depend on public ACME HTTP access. Test renewal once after deployment:
+
+```bash
+sudo certbot renew --dry-run
+sudo systemctl status laravel-certbot.timer
+sudo systemctl status laravel-origin-firewall.service
+sudo nft list table inet laravel_origin
+sudo systemctl status laravel-cloudflare-refresh.timer
+sudo nginx -t
+sudo firewall-cmd --get-active-zones
+```
+
+From a separate machine (not the origin), `curl -fsS https://YOUR_DOMAIN/up` should succeed. With the guard enabled, `curl --connect-timeout 5 --resolve YOUR_DOMAIN:443:YOUR_ORIGIN_IPV4 https://YOUR_DOMAIN/up` should fail from a non-Cloudflare source. Test IPv6 too if assigned. Ensure your provider console and SSH are accessible before changing any access rules. Validate after reboot. Check that actual visitor IPs, rather than CDN addresses, appear in Nginx logs. With Cloudflare-only ingress but no dedicated AOP, IP restoration is best-effort, not proof of zone-specific authentication.
+
+Official references: https://certbot-dns-cloudflare.readthedocs.io/en/stable/ , https://developers.cloudflare.com/fundamentals/concepts/cloudflare-ip-addresses/ , https://developers.cloudflare.com/ssl/origin-configuration/authenticated-origin-pull/ . EPEL packages `python3-certbot-dns-cloudflare` for EL10.3.
+
+## Rate limiting and Turnstile
+
+Nginx uses `20r/s` per client IP with burst 40 on the main application location. Dry-run is on initially. Inspect the reports for `REJECTED_DRY_RUN`; once the real-client-IP setup is correct and limits are appropriate for actual traffic, enable enforcement:
+
+```bash
+sudoedit /etc/nginx/snippets/laravel-rate-limit.conf
+# Change both limit_req_dry_run and limit_conn_dry_run from on to off;
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+The application code includes named Laravel limiters, stored separately in logical DB 2 on the durable Valkey instance (port 6379, noeviction). This is not a separate memory quota: high-cardinality rate-limit/replay keys share memory with sessions and queues. Monitor memory and never flush this instance. The separate cache Valkey on port 6380 remains evictable. Do not call `throttleWithRedis()` without deliberately updating the backend design; the default throttle middleware uses the configured dedicated limiter cache store.
+
+| Named middleware | Initial quota |
+|---|---:|
+| `throttle:browse` | 120/min |
+| `throttle:search` | 30/min |
+| `throttle:login` | 5/min/IP |
+| `throttle:register` | 3/hour/IP |
+| `throttle:password-reset` | 3/hour/IP |
+| `throttle:post-ad` | 10/hour |
+| `throttle:reveal-contact` | 10/hour |
+| `throttle:send-message` | 20/hour |
+| `throttle:report-ad` | 10/hour |
+| `throttle:upload` | 30/hour |
+| `throttle:api` | 60/min |
+
+These are starting values. Sensitive write routes also need authentication/authorization, CSRF protection, validation and application-level anti-spam rules. Add per-account/identifier limits to login and password reset as appropriate; these supplied defaults only throttle them by IP. No business-specific application routes exist yet in the fresh Laravel skeleton. Apply the named middleware to your implemented controllers/routes. For example, inside the app's web routes (only after creating the controller):
+
+```php
+use App\Http\Controllers\RegistrationController;
+use Illuminate\Support\Facades\Route;
+
+Route::post('/register', [RegistrationController::class, 'store'])
+    ->middleware(['throttle:register', 'turnstile:register']);
+```
+
+Create a real Turnstile widget for your hostname in the Cloudflare dashboard. Edit `/var/www/laravel/.env` with `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY`. Keep the secret server-side. Use the installed Blade component inside the registration form with CSRF:
+
+```blade
+@csrf
+<x-turnstile action="register" />
+```
+
+The middleware verifies the token using Siteverify, exact hostname, expected action, and a local atomic replay reservation. It fails closed if configuration or the verification service is unavailable; handle 422/503 responses and refresh the widget on retry. Configure separate widget actions for other routes and use matching Blade action values. For live use, complete end-to-end tests with your real widget keys, including invalid/expired/replayed tokens and a verification service outage. Do not include the tokens in logs. See https://developers.cloudflare.com/turnstile/get-started/server-side-validation/.
+
+After editing the environment/config/routes, rebuild cached config and restart the worker as the app user, not root:
+
+```bash
+cd /var/www/laravel
+sudo -u laravel php artisan optimize:clear
+sudo -u laravel php artisan optimize
+sudo systemctl restart laravel-queue
+sudo systemctl reload php-fpm
+```
+
+The application code is root-owned for security; deployments must update it with a deliberate release procedure. Do not give the PHP-FPM runtime user write access to source code or `.env`. Note that `optimize:clear` may clear the general Laravel cache; never flush the durable Valkey instance.
+
+## CrowdSec (when INSTALL_CROWDSEC=1)
+
+```bash
+sudo cscli metrics
+sudo cscli alerts list
+sudo cscli decisions list
+sudo cscli collections list
+sudo journalctl -u crowdsec -n 100 --no-pager
+```
+
+The installer configures Nginx combined-log and SSH-journal acquisition. Confirm events are parsed after real traffic arrives. There is no automatic blocking component. For Cloudflare deployments, choose a compatible edge/HTTP remediation component and scope its credentials to your zone. An origin firewall generally sees Cloudflare proxy IPs, not the individual user. Review false positives before blocking, and verify CrowdSec's sharing/privacy settings. See https://docs.crowdsec.net/u/getting_started/installation/linux/ and https://app.crowdsec.net/hub/author/crowdsecurity/collections/nginx.
+
+## Grafana, Prometheus, Loki, Alloy (when INSTALL_MONITORING=1)
+
+Disabled by default. If enabled, the following cgroup v2 budgets apply; CPU quota is a percentage of ONE core, not the entire server. These are ceilings, not guaranteed allocations. Each service also has low CPU/I/O weights.
+
+| Component | MemoryHigh | MemoryMax | CPUQuota |
+|---|---:|---:|---:|
+| Traffic report | 384 MiB | 768 MiB | 25% |
+| Backup / maintenance | 768 MiB | 1 GiB | 50% |
+| CrowdSec (optional) | 384 MiB | 512 MiB | 25% |
+| Grafana | 768 MiB | 1 GiB | 50% |
+| Prometheus | 1 GiB | 1.5 GiB | 75% |
+| Loki | 2 GiB | 3 GiB | 100% |
+| Alloy | 384 MiB | 512 MiB | 25% |
+| Optional monitoring slice (shared, includes helper) | 4224 MiB | 6 GiB | 250% |
+
+The application memory tuning subtracts 2560 MiB for OS/report/backup overhead, another 512 MiB if CrowdSec is selected, and 6144 MiB if full monitoring is selected before deriving InnoDB, PHP-FPM and Valkey defaults. These are initial heuristic budgets, not hard reservations. PHP worker RSS, Valkey AOF/fork memory, MySQL overhead, filesystem cache and concurrency must be measured. MemoryMax can trigger cgroup OOM termination; review restarts, scrape failures and ingestion loss. GoAccess manual interactive commands run outside the scheduled service limit unless separately constrained. The optional monitoring slice includes health collection helper activity, so its aggregate quota can constrain the individual maximums.
+
+Prometheus/Alloy scrape interval is 60s. Prometheus query timeout 30s, max 4 concurrent queries, 5 million samples per query. Loki timeout 30s, max 2 concurrent queries, 24h query range, limited parallelism. Grafana minimum refresh 1 minute. Loki remains 7-day retention; Prometheus remains 15 days / 5 GB size target.
+
+```bash
+sudo systemd-cgtop
+sudo systemctl show system-laravelmonitoring.slice -p MemoryCurrent -p MemoryHigh -p MemoryMax -p CPUUsageNSec -p CPUQuotaPerSecUSec
+sudo systemctl show laravel-traffic-report.service -p MemoryCurrent -p MemoryPeak -p MemoryMax -p CPUQuotaPerSecUSec
+```
+
+Local only; no dashboard ports are opened on firewalld. Access through an authenticated SSH tunnel from your workstation:
+
+```bash
+ssh -N -L 3000:127.0.0.1:3000 your-ssh-user@your-server
+```
+
+Open `http://127.0.0.1:3000` locally. Username `admin`. Obtain the generated initial password securely using `sudo cat /root/.laravel-grafana.env` on the server and rotate it through Grafana after signing in. Do not share it. The provisioned `Laravel traffic and server health` dashboard shows CPU, memory, service status, Nginx request rates, 4xx/5xx and rate-limit rejections. Prometheus also receives MySQL/Valkey basic health metrics. It does not include deep MySQL/Valkey/PHP-FPM exporter metrics or a configured notification destination. Configure extra exporters, thresholds and Grafana alert contact points separately if needed.
+
+```bash
+sudo systemctl status laravel-prometheus laravel-loki laravel-alloy grafana-server
+sudo systemctl status laravel-service-metrics.timer
+sudo journalctl -u laravel-alloy -n 100 --no-pager
+curl -fsS http://127.0.0.1:9090/-/ready
+curl -fsS http://127.0.0.1:3100/ready
+```
+
+Loki retention is seven days, Prometheus retention is 15 days and size target 5 GB. Filesystem Loki has no automatic disk-capacity limit; monitor available disk and adjust ingestion/retention. Grafana and monitoring APIs listen on loopback only; local users/processes may still reach unauthenticated Prometheus and Loki APIs. This assumes a single-purpose VPS, not a shared hostile multi-tenant host. No high availability or remote backup is configured. Monitoring databases are not included in routine backups (configuration is retained where specified).
+
+## Matomo and Google Search Console (external setup)
+
+Matomo is **not installed** by this script: deploy it separately on an analytics hostname/server with its own database/account, then obtain the official tracker from your own Matomo instance. Add the tracker to the site's Blade layout only when appropriate for user consent and privacy. Configure IP anonymization, data retention and opt-out. Track listing views, searches, registrations, contact reveals, messages and paid listing conversions without collecting private message bodies, phone numbers or raw form data. See https://matomo.org/faq/on-premise/matomo-requirements/.
+
+Verify your domain in Google Search Console, submit your application's sitemap, and monitor indexing and crawl statistics. These account-side actions are not performed by a root Bash installer.
+
+## Validation scope
+
+v1.0.0 is the renamed first versioned release of the previous private V4 bundle. Release-specific and inherited local checks are distinguished in TESTING.md. The installed application is a Laravel framework scaffold, not a finished business application. No live AlmaLinux 10.3 deployment, certificate issuance, SELinux enforcement exercise, real database recovery, production load test, actual Restic repository operation or provider firewall test was performed here. Mocked/syntax tests do not prove server compatibility. Test a fresh staging VPS and restore an actual backup before production. External Cloudflare settings, SSH policy, off-site replication, payment/email and real application routes must be configured by you.
+
+## Post-installation acceptance checklist
+
+Run on the server after the installer succeeds (and repeat after reboot):
+
+```bash
+cat /etc/almalinux-release
+sudo nginx -t
+nginx -v
+php -v
+sudo mysql --defaults-extra-file=/root/.laravel-mysql-root.cnf -Nse 'SELECT VERSION();'
+/usr/local/bin/valkey-server --version
+sudo -u laravel bash -c 'cd /var/www/laravel && php artisan --version'
+composer --version
+node --version
+npm --version
+sudo systemctl status nginx php-fpm mysqld valkey@durable valkey@cache
+sudo systemctl status laravel-queue.service laravel-scheduler.timer
+sudo systemctl status laravel-traffic-report.timer laravel-crawler-refresh.timer
+sudo systemctl --failed
+sudo ss -lntp
+getenforce
+sudo firewall-cmd --get-active-zones
+```
+
+From a different machine, test the real website and `/up`, check HTTP-to-HTTPS behavior, view actual visitor IPs in the origin logs, and confirm that unrelated hostnames and direct origin access are rejected if Cloudflare-only ingress is configured. Test IPv6 as well if it is enabled. Make sure MySQL, Valkey and optional monitoring are not publicly reachable. Verify certificate renewal, application forms, authorization and rate limiting before accepting customers. A passing `/up` is not a full functional or database test. If packages or the kernel were upgraded, schedule a reboot and recheck the services, firewall and SSH access. SELinux should remain enforcing; investigate AVCs instead of turning it off.
+
+## Operational paths
+
+| Path | Purpose |
+|---|---|
+| `/var/www/laravel` | Laravel source |
+| `/var/www/laravel/public` | Nginx web root |
+| `/var/www/laravel/.env` | Private application configuration and secrets |
+| `/etc/nginx/conf.d/laravel.conf` | Site virtual host |
+| `/etc/nginx/snippets/laravel-rate-limit.conf` | Nginx rate-limit policy |
+| `/etc/php-fpm.d/laravel.conf` | PHP-FPM application pool |
+| `/etc/php.d/99-laravel.ini` | PHP settings |
+| `/etc/my.cnf.d/90-laravel.cnf` | MySQL settings |
+| `/root/.laravel-mysql-root.cnf` | Private MySQL administrative credentials |
+| `/var/lib/mysql` | MySQL data |
+| `/etc/valkey/`, `/var/lib/valkey/` | Valkey configuration and data |
+| `/var/log/laravel-install.log` | Installation log |
+| `/var/lib/laravel-installer/complete` | Installed domain/completion marker |
+| `/var/log/laravel-traffic/` | Combined and structured origin access logs |
+| `/var/lib/laravel-reports/` | Private traffic reports and daily summaries |
+| `/etc/letsencrypt/laravel-secrets/cloudflare.ini` | Copied DNS-01 credentials, if used |
+| `/root/.laravel-grafana.env` | Initial Grafana credentials, if installed |
+| `/backup/laravel-restic` | Encrypted Restic repository, never publicly served |
+| `/root/.laravel-restic-password` | Repository key password; copy safely OFF-SERVER |
+| `/var/lib/laravel-installer/backup-uuid` | Expected backup filesystem UUID |
+| `/usr/local/sbin/laravel-backup` | Backup, listing, verification and retention |
+| `/usr/local/sbin/laravel-restore` | Staged recovery helper |
+
+Keep these paths private as appropriate. Never print secrets to a shared terminal, upload them to public issue trackers or expose the backup files over Nginx.
+
+## Hardware tuning and production security
+
+Example reference host benchmarked on December 14, 2026: eight vCPUs, 15.36 GiB visible RAM, 220 GiB primary disk (179 GiB free), 200 GiB mounted backup disk (186 GiB free), ~32,886 mixed random IOPS and 0.88–1.06 ms average sync latency. These are 30-second tests; the underlying physical storage, sustained performance, CPU quota and network speed are not confirmed. With monitoring/CrowdSec off, the computed values on 16,107,940 KiB of RAM are:
+
+| Setting | Target |
+|---|---:|
+| Nginx | Auto workers, 8192 worker connections, 65536 file limit |
+| PHP-FPM | 20 dynamic workers, start/min 4, max spare 8, recycle after 500 requests |
+| PHP | 256 MiB request memory limit, 256 MiB OPcache, 32 MiB interned strings |
+| MySQL | 4 GiB buffer pool, 2 GiB redo capacity, 100 connections, 256 MiB TempTable RAM limit |
+| InnoDB background I/O | 2000 / 4000 (conservative SSD-class tuning) |
+| MySQL durability | `innodb_flush_log_at_trx_commit=1`, `sync_binlog=1`, doublewrite ON |
+| MySQL binlogs | 7-day expiration; not an automatic point-in-time recovery solution |
+| Valkey | 1 GiB each durable/cache data memory, separate eviction policies |
+| Laravel queue | Two workers (one on smaller hosts); worker memory recycling |
+| Linux | Swappiness 10; socket backlog 4096 |
+| Nginx traffic logs | 64 KiB buffers, flush every 5s; private reports every 5 minutes |
+| Backup | 1 GiB hard RAM / 50% of one CPU core; low I/O priority |
+
+These are starting values, not reservations or proven maximum traffic. PHP memory_limit excludes some native allocations; MySQL per-connection buffers, Valkey fork/AOF, PHP workers and backup processes can exceed modeled budgets. Measure `systemd-cgtop`, `vmstat`, `iostat -xz 1`, `free -h` and p95/p99 origin response latency. Watch MySQL slow statement digests using Performance Schema; enable raw slow query logs temporarily only with privacy review and rotation. Do not set unsafe fsync flags to obtain better benchmark results. The installer does not assume ROTA=0; measured storage justifies FAST_STORAGE=1. For a different slower node set FAST_STORAGE=0. Avoid putting image transformations in synchronous web requests; use bounded queues and unique resized WebP/AVIF filenames. Index common listing category/location/price filters and check actual query plans. Cache public static assets and carefully designed public application responses; never blanket cache logged-in users, CSRF responses, contact details or private messages. V1 does not turn on PHP FastCGI page caching by default.
+
+Nginx now applies per-IP connection limits alongside rate limits; both begin in dry-run mode. Public `/storage/` is restricted to raster image extensions, not a content validation guarantee. Keep private media elsewhere; decode/re-encode actual image bytes, restrict uploads and filenames, and ensure public storage cannot contain sensitive data. Versioned Vite assets get long browser expiration, public raster images seven days: use immutable filenames or purge on changes. Security headers, PHP front controller isolation, private `.env`, TLS, loopback DB and Valkey, SELinux and scoped Cloudflare IP filtering remain. Set AOP only with a dedicated zone/hostname CA and matching Cloudflare configuration. Do not disable SELinux or trust forwarded headers from arbitrary clients. No SSH password/root-login changes are applied automatically: configure a separate sudo administrator with verified keys, retain console access, and validate `sshd -t` before reloading SSH. Restrict provider and host SSH to known management sources after testing. Keep all package and application dependencies patched; AUTO_SECURITY_UPDATES=1 is optional, only covers security advisory RPMs and does not guarantee live services restart or kernel updates take effect. Test patch rollouts, reboot if needed and recheck all services. Source-built Valkey needs manual patch releases; Nginx is initially pinned but later RPM transactions may upgrade it. No complete pre-install rollback inventory is collected.
+
+The Laravel runtime DB account defaults to SELECT, INSERT, UPDATE and DELETE on the laravel schema only, after initial migrations. Schema migrations and application-specific stored routines/temporary tables may need additional explicit privileges. Do not run `php artisan migrate` against the restricted production account without a deployment plan. For maintenance, take a verified backup, stop Nginx, PHP-FPM, queue services and the scheduler, and block all other writers. From the MySQL root client, temporarily grant the minimum DDL needed by your reviewed migrations (e.g. CREATE, ALTER, INDEX, DROP on `laravel`.*), run the migration as the app user, then revoke these extra DDL grants immediately, including after a failed migration. Confirm `SHOW GRANTS FOR 'laravel'@'127.0.0.1';` before resuming traffic. Prefer a separate dedicated migration identity for mature deployments. Do not grant schema privileges permanently merely to make a deploy easier.
+
+## Automated backup and recovery
+
+### 1. Prepare and verify the backup volume
+
+Prepare a dedicated mounted backup volume at `/backup` (for example, 200 GiB, sized for your retention policy). This release requires it to be separate from `/`, root-owned, not a symlink, and not group/world writable. It records the filesystem UUID to prevent silent backup writes to the primary disk if the mount disappears. Do not format or mount over existing data. Make sure the correct UUID is persistently in `/etc/fstab`; review existing entries rather than blindly adding another one.
+
+```bash
+findmnt --mountpoint /backup
+findmnt -n -o SOURCE,UUID,FSTYPE,OPTIONS --mountpoint /backup
+lsblk -f
+df -h / /backup
+stat -c '%U %a' /backup
+```
+
+Restic is installed from EPEL 10.3, initialized once on `/backup/laravel-restic`, and uses a randomly generated password in `/root/.laravel-restic-password` (0600). Never lose that file: store a secure copy outside this VPS, e.g. an encrypted password manager or secret vault. The installer will not overwrite an existing repo or password; after a reinstall deliberately recover the prior repository instead of deleting it. No secrets are included in this ZIP. The password is not stored in its own Restic repository. `BACKUP_ENABLED=0` skips all backup provisioning; not recommended on PROD.
+
+### 2. Backup contents and schedule
+
+The first online backup is required before the installer prints SUCCESS. The backup timer runs each day at 03:15 Asia/Dhaka (+ up to 5 minutes randomized delay); repository maintenance Sundays at 05:00 (+ delay). Missed persistent timers may run after boot. The backup uses a transaction-consistent InnoDB logical dump (database `laravel`, routines/triggers/events), application account definition/grants for manual recovery, a durable Valkey RDB snapshot (not the live AOF), Laravel application files including `.env`, local uploads, relevant service configurations/TLS keys, RPM inventory and daily aggregate traffic summaries. App logs, framework caches/views, node_modules, .git, raw traffic logs, external media, optional monitoring data and other databases are excluded or not targeted. External symlink targets are not automatically backed up. Restic deduplicates file chunks and encrypts its repository; SQL staging is gzip compressed, so database dedup savings vary. The temporary `/backup/.laravel-v1-stage` directory holds root-only *unencrypted* SQL/RDB until the job ends; deletion is not secure erase. If encryption at rest is required even for temporary data, use provider-supported volume encryption or LUKS on a separately planned volume. Do not edit or copy live MySQL data files for hot backups.
+
+Daily backups do not shut down the website, so MySQL, uploads and Valkey are not a single atomic snapshot. Do not deploy or run DDL during a dump. For a consistent application-wide snapshot, arrange maintenance: stop public writes, queue workers, scheduler and external writers, ensure database/event jobs are idle, then run a backup with MySQL/Valkey still up. Cache-only Valkey contents are intentionally excluded. Restoring queues can replay jobs (payments/messages): reconcile before restarting workers. RDB is point-in-time, not a complete AOF history.
+
+Each backup checks gzip, the Valkey RDB, SHA-256 of staged artifacts, Restic repository metadata and job exit status. Only successful jobs receive the `laravel-stack-v1` tag; a Restic partial/incomplete snapshot may remain tagged `pending-v1` and is excluded from normal recovery/retention. On Sunday the maintenance job retains at least the two newest completed snapshots, up to 14 daily, 4 weekly and 2 monthly according to available snapshots, then prunes unreferenced data and checks a random 10% of stored data. Retention is a policy, not a guaranteed number of days or disk cap. Backup refuses to start with <10 GiB free; the filesystem can still fill during a large backup. Inspect free capacity and repository size; never erase your only usable backup. Jobs are serialized with a maintenance lock. If a previous interrupted job leaves the staging directory, stop the timers, check no process holds the lock and inspect before manually removing only that staging directory. Do not delete the repository or password. A skipped or failed backup needs manual attention; no external notifications are configured.
+
+```bash
+sudo systemctl list-timers 'laravel-backup*'
+sudo systemctl status laravel-backup.timer laravel-backup-maintenance.timer
+sudo systemctl start laravel-backup.service
+sudo journalctl -u laravel-backup.service -n 100 --no-pager
+sudo laravel-backup --list
+sudo laravel-backup --check
+sudo systemctl start laravel-backup-maintenance.service
+sudo journalctl -u laravel-backup-maintenance.service -n 100 --no-pager
+sudo df -h /backup
+```
+
+### 3. Off-site copies and retention
+
+The backup volume belongs to the same VPS; it does not protect against provider failure, root compromise or loss of the entire server. Set up an independent encrypted repository on another system/account, preferably append-only or object-lock protected with an independent retention process. Restic supports SFTP, S3-compatible storage and many other backends. Store the remote credentials and second repo password safely; use a tested restricted SSH key/known_hosts or provider-specific authentication. Example manual workflow using SFTP (replace example host and path with your own, install Restic, secure remote storage and create the remote password file first):
+
+```bash
+# Run from a root shell; never paste a real password into argv or terminal history.
+restic -r sftp:backup-user@backup.example.com:/srv/restic/laravel \
+  --password-file /root/.laravel-offsite-password init
+# Copy ONLY completed local snapshots; do not initialize again on subsequent runs.
+restic -r sftp:backup-user@backup.example.com:/srv/restic/laravel \
+  --password-file /root/.laravel-offsite-password copy \
+  --from-repo /backup/laravel-restic \
+  --from-password-file /root/.laravel-restic-password --tag laravel-stack-v1
+restic -r sftp:backup-user@backup.example.com:/srv/restic/laravel \
+  --password-file /root/.laravel-offsite-password check
+```
+
+Run manual copy after a successful backup, not simultaneously with maintenance. Verify the exact flags with your installed `restic copy --help`. Schedule and monitor your independent destination separately; no off-site account access or external backup is automatically configured. Back up passwords independently. Keep at least one copy inaccessible to the origin's routine credentials. Database binlogs remain on primary storage with 7-day expiration; to obtain a lower RPO than nightly backups, archive them to an independent destination and test PITR, or implement replication/managed backups. This release does not implement PITR. Verify restore, not just list/check; aim for daily backup RPO, actual depends on successful runs. RTO depends on data size and recovery tests.
+
+### 4. Safe restore drill (no overwrite)
+
+Use a separate staging server where possible. The provided `restore.sh` is identical to the installed `laravel-restore` helper. It accepts local or remote repository path, a root-only password file and a new staging destination. It never overwrites live application, configuration or database. On the original host:
+
+```bash
+sudo laravel-restore --list
+sudo laravel-restore --check
+# Full integrity check reads all data; run outside traffic peaks.
+sudo laravel-restore --check-all
+# Replace SNAPSHOT_ID with an explicit completed hex ID from --list.
+sudo laravel-restore --stage SNAPSHOT_ID --target-parent /root
+```
+
+Ensure target has enough space. To restore from a separate recovery machine, install compatible Restic (EPEL on AlmaLinux), obtain the repository password safely and run the bundled script directly:
+
+```bash
+sudo bash restore.sh --repo /mnt/recovery/laravel-restic \
+  --password-file /root/recovered-restic-password --list
+sudo bash restore.sh --repo /mnt/recovery/laravel-restic \
+  --password-file /root/recovered-restic-password --stage SNAPSHOT_ID \
+  --target-parent /root
+```
+
+The tool restores to a NEW root-private `laravel-restore.*` tree and runs `restic restore --verify`, SHA-256 and gzip integrity checks. If available, it validates the RDB format using `valkey-check-rdb`. This is not proof the SQL or site works. The tree contains secrets; keep it private. The actual data paths inside the staged tree are `backup/.laravel-v1-stage/database.sql.gz`, `db-account.sql`, `durable.rdb`, `SHA256SUMS`, and `var/www/laravel/`. System configurations are under `etc/`. The staged app's absolute storage symlink may point at the original live path; do not follow it. Review paths before using them.
+
+### 5. Actual disaster recovery (manual, on an isolated replacement host)
+
+Do not extract an archive over `/` or blindly apply old system config. Build a compatible isolated MySQL 8.4/Laravel 13/PHP 8.5/Valkey 9.2 host, disable public ingress, queues, schedulers and outgoing email/payments, and use a fresh empty database. Review the `db-account.sql` (contains authentication hash and grants) and restore/create the application user only in the recovery environment. Use the original application encryption key from `.env`; rotating it without a migration makes encrypted data unreadable. Restore application files using `rsync -a` from the staged `var/www/laravel/` only after reviewing permissions and symlinks; set root ownership for code, app ownership for storage/bootstrap/cache, regenerate framework caches, reapply ACLs/SELinux labels as installer does. Rebuild dependencies if needed. Restore DNS/TLS configuration deliberately, never expose a recovered site prematurely.
+
+Example MySQL recovery on an isolated replacement where database `laravel` does NOT yet exist and event scheduling is OFF (not on the active PROD database). Set STAGE to actual path printed by restore helper. If your fresh installer already made the database, build a separate isolated MySQL instance or have an administrator review and create an empty target; do not drop a live database. Review SQL for definers, external references, procedures, triggers/events first.
+
+```bash
+set -o pipefail
+STAGE=/root/laravel-restore.REPLACE/backup/.laravel-v1-stage
+CNF=/root/.laravel-mysql-root.cnf  # credentials of the NEW recovery instance
+mysql --defaults-extra-file="$CNF" -e 'SET GLOBAL event_scheduler=OFF;'
+# CREATE without IF NOT EXISTS fails if database already exists; do not proceed in that case.
+mysql --defaults-extra-file="$CNF" -e 'CREATE DATABASE laravel CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;' && \
+  gzip -dc "$STAGE/database.sql.gz" | mysql --defaults-extra-file="$CNF" laravel
+```
+
+Validate row counts, foreign keys, login, listing reads, images and all critical flows. Valkey durable RDB can be loaded into a separate empty isolated Valkey instance of compatible version with `appendonly no` and the copied RDB named `dump.rdb` in its data directory; bind to loopback, configure its own auth, correct permissions and SELinux labels. Keep original AOF directories untouched and do not merge RDB with live AOF. For real cutover, plan a controlled AOF rebuild on the recovered instance and verify sessions/jobs; for many sites it is safer to recreate sessions/cache and replay only explicitly reconciled jobs. Restore pending jobs ONLY after checking idempotency and business effects. Confirm backups/renewals, test the application, then cut over DNS and traffic. Do not auto-apply the staging tree to production. Retain a rollback snapshot. The bundled recovery script performs no destructive live DB/Valkey restore.
+
+### 6. Backup caveats before uninstallation
+
+The uninstaller independently creates a private **unencrypted** cold archive before removal. Unlike regular Restic snapshots, it may be large (raw MySQL, Valkey and other files). Default destination `/backup` must be mounted with matching UUID; check capacity and select another secure mounted disk via `--backup-dir` if needed. It preserves the encrypted repository and password even with `--purge-data`, and keeps Restic installed. A cold archive contains secrets (including a copy of the repo key where present); keep it root-only, encrypt before transferring. The archive integrity check is not a tested restore. The backup and restore tools are also shipped in this bundle so they remain accessible after uninstall. Take an independent provider snapshot before destructive operations.
+
+## Uninstall v1.0.0 — read this entire section before removal
+
+The bundled `uninstall.sh` is for a dedicated v1 server, not a shared host or another version. It requires root, AlmaLinux 10, a booted systemd host and a trusted installer state directory. Its default mode is read-only. It stops and disables services before creating the cold backup, so an actual uninstall causes downtime even if data will be kept. A failed backup or aborted DNF transaction can leave services stopped. Take a VPS snapshot and plan a maintenance window first. Do not run the installer and uninstaller simultaneously.
+
+### A. Preview (no changes)
+
+```bash
+sudo bash uninstall.sh --dry-run
+```
+
+Review detected modules, services, RPMs, paths, and destination. To preview full removal, include the same flags you would use to apply it, without `--uninstall`:
+
+```bash
+sudo bash uninstall.sh --dry-run \
+  --purge-data --remove-shared-tools --purge-certificate
+```
+
+### B. Data-preserving removal (recommended when keeping your site data)
+
+```bash
+sudo bash uninstall.sh --uninstall
+```
+
+The script stops services/timers, creates and checks a private backup, removes selected packages and custom components, and preserves application files, MySQL/Valkey data, reports, credentials and the installer state from explicit data deletion. Package uninstall hooks may still affect package-owned paths; use the verified archive if necessary. The site will no longer be operational. Retained state/data will prevent the fresh-host installer from running again; this is not a reinstall or pause command. Keep shared tools and the certificate unless explicitly selecting their removal.
+
+### C. Full removal (destructive)
+
+**WARNING:** The following command removes local site data, database files, uploads inside the application, Valkey data, traffic/monitoring data, dedicated accounts, shared tools and the installed domain's local certificate. The checked backup remains. Do not use if other applications depend on these resources. Verify an independent backup first. Do not add `--yes` unless you have reviewed the actual DNF transaction and intentionally want to suppress confirmation.
+
+```bash
+sudo bash uninstall.sh --uninstall \
+  --purge-data --remove-shared-tools --purge-certificate
+```
+
+If you only want to delete the application data but retain shared tools and the certificate, omit `--remove-shared-tools` and `--purge-certificate`. Certificate removal uses Certbot for the exact domain stored in installer state; it does not revoke the certificate or remove external Cloudflare settings. `--purge-certificate` requires `--purge-data`.
+
+### D. Failed/partial installation
+
+If installation created its trusted state directory but never wrote a completion marker, first inspect the install log and preview:
+
+```bash
+sudo bash uninstall.sh --dry-run --allow-partial
+```
+
+Then, only if the detected items belong to your failed v1 install:
+
+```bash
+sudo bash uninstall.sh --uninstall --allow-partial
+```
+
+Add `--purge-data --remove-shared-tools` only if you intend to delete the corresponding data and tools. Certificate deletion is unavailable without a valid recorded domain. If the state directory was never created, the uninstaller refuses to guess ownership. Restore your snapshot or perform a reviewed manual cleanup. Do not manufacture a completion marker to bypass its safety checks.
+
+### E. Choose a backup destination
+
+Use an existing, root-owned directory outside all removal targets, not group/world writable, not a symlink, with sufficient free space. An independent disk is preferred. For example, after mounting a backup volume and securely preparing `/mnt/backup`:
+
+```bash
+sudo df -h /mnt/backup
+sudo bash uninstall.sh --dry-run --backup-dir /mnt/backup
+sudo bash uninstall.sh --uninstall --backup-dir /mnt/backup
+```
+
+The default backup parent is `/backup` (mount checked), not `/root`. Each run creates a unique `laravel-uninstall-<UTC timestamp>.<random>` directory (mode 0700) containing `laravel.tar.gz`, `SHA256SUMS`, an archive manifest and recorded package/service/firewall information. The script checks gzip integrity, lists archive entries and validates the SHA-256 before destructive removal. That checks the archive's integrity, not a successful restore. Archives contain unencrypted database content, `.env`, passwords, logs and possibly certificate keys. Restrict access, encrypt before off-site transfer and follow privacy rules.
+
+Use the exact backup directory printed by the script:
+
+```bash
+# Replace the example path with the actual directory from the uninstall output.
+sudo bash -c 'cd "$1" && sha256sum -c SHA256SUMS && gzip -t laravel.tar.gz' \
+  _ /backup/laravel-uninstall-REPLACE-WITH-ACTUAL-NAME
+```
+
+To inspect archive paths without restoring, use `sudo tar -tzf /actual/backup/directory/laravel.tar.gz`. For recovery, restore only into an isolated staging location first. Match MySQL and other data formats, preserve owners, ACLs, extended attributes and SELinux contexts, and test database startup with a compatible MySQL build. Do not extract the entire archive over `/` on a live or shared machine. The cold archive does not include an OS image or automatically restore external media, DNS or provider settings. Use the bundled restore helper for Restic backups; cold tar archives still require manual staged recovery.
+
+### Uninstaller option reference
+
+| Flag | Effect |
+|---|---|
+| `--dry-run` | Read-only plan; default when no `--uninstall` is specified. |
+| `--uninstall` | Execute stop, backup and removal. Cannot combine with `--dry-run`. |
+| `--purge-data` | Delete local application/data and dedicated accounts only after backup; use with `--uninstall` to apply. |
+| `--remove-shared-tools` | Also remove Node.js/npm, Composer, GoAccess, Certbot and its DNS plugin. |
+| `--purge-certificate` | Delete the recorded local Certbot lineage and copied token; requires `--purge-data`. |
+| `--allow-partial` | Permit trusted state without completion marker. |
+| `--backup-dir DIR` | Existing secure absolute destination directory (default `/backup`, mounted). |
+| `--yes` | Skip DNF confirmation; does not remove the other safety checks. |
+| `-h`, `--help` | Print usage. |
+
+### What is not rolled back
+
+SSH, firewalld, SELinux enforcement and the OS are preserved. The custom origin nftables guard is removed when detected, but existing firewalld rules (including web ingress rules), network configuration, broad SELinux booleans, OS updates, repository/module changes and some dependency packages can remain. Live sysctl values may persist until reboot. Vendor system accounts may remain. Review provider firewall and SSH access before any manual network changes. Disable/repoint DNS and CDN settings, revoke unused scoped DNS tokens and handle any retained certificate renewal manually. The script does not delete your original external credentials file. V1 records a version marker but not a complete pre-install inventory, so exact rollback is not possible. Restore a pre-install provider snapshot or reinstall the OS for a guaranteed clean starting point, after verifying backups.
+
+## Troubleshooting and verification
+
+| Symptom | First checks |
+|---|---|
+| Installer refuses existing files or packages | Read `/var/log/laravel-install.log` if present and inspect installer state. Use a fresh VPS or restore a snapshot; do not bypass checks. |
+| Wrong AlmaLinux version or insufficient memory/disk | `cat /etc/os-release`, `free -h`, `df -h /var`; use a supported host or disable optional modules. |
+| Package/URL unavailable | Check vendor repo availability, current signing keys and security advisories. This bundle retains existing pins. Never disable signature or integrity checks to force installation. |
+| Nginx 502/503 | `sudo nginx -t`, `sudo systemctl status php-fpm`, `sudo journalctl -u php-fpm -n 100 --no-pager`; inspect app logs and SELinux denials. |
+| Cloudflare 521/522/525/526 | Verify proxied DNS, origin listeners, cert validity, firewall/Cloudflare ranges, AOP configuration and Full (strict) mode. |
+| Certificate renewal fails | `sudo certbot renew --dry-run`; verify DNS token scope, renewal timer, DNS and network reachability without exposing the token. |
+| Traffic reports stale or incomplete | `sudo journalctl -u laravel-traffic-report.service -n 100 --no-pager`; check timer, disk, log sizes, sample flags and resource ceilings. |
+| Unexpected 429s | Check client IP restoration, actual logs and dry-run/enforcement policy. Adjust for shared networks and route usage. |
+| Optional monitoring crashes | Inspect `systemd-cgtop`, service logs, `MemoryPeak`, query load and disk retention; increase headroom or move monitoring elsewhere. |
+| Uninstall stops midway | Preserve backup directory, inspect error and service status, and review remaining packages/paths. Do not assume the site is running or the backup is complete. Use verified backups/snapshot for recovery. |
+
+## Bundle verification and limitations
+
+See TESTING.md for inherited and release-specific validation and known limitations. Verify SHA256SUMS before using the bundle. No live installation, end-to-end backup with real MySQL/Valkey/Restic, restore drill, network enforcement or website capacity benchmark is claimed. The ZIP contains no credentials, site data, repository password or real backups. Use on a fresh dedicated server only. Take a provider snapshot first and retain emergency console access. This release is not an upgrade for the previous private installer or any existing Laravel server. Names, state markers, backup tags and paths have changed. Use the matching original tools to recover legacy data, then migrate through a validated backup on a fresh staging host. Never run this installer or uninstaller over a legacy deployment.

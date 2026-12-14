@@ -1,0 +1,43 @@
+# Validation record — Laravel Production Stack v1.0.0
+
+The following historical checks were recorded in the source V4 bundle on 2026-12-14. They are inherited evidence, not fresh end-to-end testing of this release.
+
+## Passed locally
+
+- Bash syntax checks and `--help` for all four scripts.
+- Installer rejects invalid domain and missing TLS email before OS changes.
+- Twenty embedded Bash/Python/PHP blocks linted or compiled (local PHP 8.4.24, not target PHP 8.5).
+- Exact byte match between bundled backup/restore helper scripts and installer heredocs.
+- Hardware sizing arithmetic: 16,107,940 KiB RAM, eight vCPUs, optional modules disabled -> 4096 MiB InnoDB, 1024 MiB each Valkey, 20 PHP-FPM workers; two queues, 2048 MiB redo and 100 connections.
+- Representative generated Nginx app, log-buffering, static-media, rate/connection-limit configuration passed `nginx -t` on local Nginx 1.26.3. This was not a live v1.30.9 TLS/Cloudflare origin test.
+- Systemd calendar syntax for daily and weekly backups and optional security advisory updates.
+- Isolated backup/recovery **mock** tests: missing mount rejection, SQL dump failure, incomplete Restic snapshot not promoted, successful snapshot promotion, weekly retention/prune invocation, completed-only selection, staging and SHA-256 verification, tampered RDB rejected. The test used temporary fixtures and simulated MySQL, Valkey, Restic, mount and systemd commands; no real database or filesystem backup was run.
+- Archive extraction, file integrity checksums, and Bash syntax of extracted scripts.
+
+## Not verified
+
+No end-to-end AlmaLinux 10.3 installation or uninstallation, actual Restic encryption/repository operation, live MySQL or Valkey backup/restore, production load test, TLS certificate issuance/renewal, live SELinux and firewall enforcement, service restart/reboot, or optional monitoring installation was performed. The installer retains code and pinned upstream checksum selections from the source bundle; these are not a new comprehensive security audit. Actual hardware, repositories, dependencies and patch availability must be validated on your staging VPS. No website code other than Laravel scaffolding is supplied. Cloudflare, SSH lockdown, off-site repository, actual application route protection, load testing and recovery drills require operator configuration. See README.md for full caveats.
+
+## Upstream references checked
+
+- Nginx stable releases: https://nginx.org/en/download.html
+- Valkey releases: https://github.com/valkey-io/valkey/releases
+- PHP releases: https://www.php.net/releases/
+- MySQL InnoDB options: https://dev.mysql.com/doc/refman/8.4/en/innodb-parameters.html
+- MySQL logical dump options: https://dev.mysql.com/doc/refman/8.4/en/mysqldump.html
+- Valkey CLI RDB backup: https://valkey.io/topics/cli/
+- Restic EPEL package: https://packages.fedoraproject.org/pkgs/restic/restic/
+- Restic backup: https://restic.readthedocs.io/en/stable/040_backup.html
+- Restic retention: https://restic.readthedocs.io/en/stable/060_forget.html
+
+## v1.0.0 rebranding checks (2026-12-14)
+
+- Original V4 source checksums verified before changes.
+- All four renamed Bash scripts passed syntax validation and `--help` / `--version` execution. `--version` returns `Laravel Production Stack v1.0.0` without installation.
+- Embedded code checks passed: six Bash, ten Python and three PHP blocks (some nested blocks are also covered by their parent scripts).
+- Bundled backup and restore helpers exactly match the installer heredocs, including the new namespace and version.
+- Installer version marker, backup/uninstaller marker checks, backup snapshot tags, Cloudflare IPv4/IPv6 URL selection, TLS protocol versions and third-party API paths checked for consistency.
+- Invalid domain and missing TLS email rejected before OS changes.
+- The previous private-bundle path names remain only in a deliberate legacy installation guard; they are not used for new installations.
+
+No live AlmaLinux deployment, real database/Restic recovery, upstream release refresh or performance retest was performed for v1.0.0. Inherited local and mock checks above were not rerun in full. Existing deployments are not automatically migrated. Select an appropriate license before publishing for redistribution; no license is assigned by this packaging change.
