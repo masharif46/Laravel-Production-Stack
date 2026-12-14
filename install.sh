@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Laravel Production Stack v1.2.3 - fresh-host installer for AlmaLinux 10.3 / Laravel 13.
+# Laravel Production Stack v1.2.4 - fresh-host installer for AlmaLinux 10.3 / Laravel 13.
 # Traffic-first public-IP deployment; optional standard Cloudflare CDN/WAF.
 # No Zero Trust/Tunnel. Optional monitoring has cgroup v2 resource ceilings.
 # Review before running. Installs services, updates packages and changes firewall/SELinux policy.
@@ -10,7 +10,7 @@ umask 027
 export LC_ALL=C
 
 if [[ ${1:-} == --version && $# -eq 1 ]]; then
-    printf 'Laravel Production Stack v1.2.3\n'
+    printf 'Laravel Production Stack v1.2.4\n'
     exit 0
 fi
 
@@ -68,15 +68,16 @@ BACKUP_KEY=/root/.laravel-restic-password
 
 usage() {
     cat <<'EOF'
-Laravel Production Stack v1.2.3 - fresh AlmaLinux 10.3 server installer (x86_64 or aarch64, 8 GB RAM minimum; tuned for 8 vCPU / 16 GB RAM).
+Laravel Production Stack v1.2.4 - fresh AlmaLinux 10.3 server installer (x86_64 or aarch64, 8 GB RAM minimum; tuned for 8 vCPU / 16 GB RAM).
   sudo bash install.sh  # prompts for domain and email; direct HTTPS, no Cloudflare
   sudo env DOMAIN=example.com TLS_EMAIL=admin@example.com bash install.sh
   sudo bash install.sh --resume  # resume preparation or continue after standalone preflight
   sudo bash install.sh --check-security-recovery  # inspect the specific v1.2.1 lint failure
   sudo bash install.sh --recover-security-files  # one-time recovery after a snapshot
-  sudo bash install.sh --check-nginx-recovery  # inspect the specific v1.2.2 log-format failure
+  sudo bash install.sh --check-nginx-recovery  # inspect v1.2.2 log-format or v1.2.3 startup failure
   sudo bash install.sh --recover-nginx-config  # continue after a snapshot, preserving key/data
-  bash preflight.sh --check  # read-only readiness report
+  bash preflight.sh --check  # read-only fresh-host readiness report
+  sudo bash tools/doctor.sh  # read-only partial/completed-stack diagnostics
   sudo bash preflight.sh --prepare  # prepare host only, save settings
   bash install.sh --check-updates  # report upstream tags without installing
 Optional environment variables:
@@ -140,7 +141,13 @@ if [[ ${1:-} == --resume && $# -eq 1 ]]; then RESUME=1; shift; fi
 [[ $# -eq 0 ]] || { usage; exit 2; }
 if (( RECOVERY != 0 && (RESUME != 0 || PREPARE_ONLY != 0) )); then usage; exit 2; fi
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
-step() { printf '\n[%s] %s\n' "$(date -Is)" "$*"; }
+step() {
+    printf '\n[%s] %s\n' "$(date -Is)" "$*"
+    if [[ ${RECORD_PHASE:-0} == 1 ]]; then
+        # Diagnostics only, not an authorization to repeat an incomplete stage.
+        (umask 077; printf '%s\n' "$*" > "$STATE/.phase.tmp"; mv -fT -- "$STATE/.phase.tmp" "$STATE/phase")
+    fi
+}
 [[ $EUID -eq 0 ]] || fail 'Run as root via sudo.'
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 # shellcheck source=tools/prepare-host.sh
@@ -151,6 +158,8 @@ source "$SCRIPT_DIR/tools/app-security-files.sh"
 source "$SCRIPT_DIR/tools/recover-security.sh"
 # shellcheck source=tools/service-config.sh
 source "$SCRIPT_DIR/tools/service-config.sh"
+# shellcheck source=tools/nginx-service.sh
+source "$SCRIPT_DIR/tools/nginx-service.sh"
 # shellcheck source=tools/recover-nginx.sh
 source "$SCRIPT_DIR/tools/recover-nginx.sh"
 # Validate the OS before any host changes or interactive questions.
@@ -267,9 +276,11 @@ if [[ $INSTALL_MONITORING == 1 ]]; then
     done
 fi
 if [[ $INSTALL_CROWDSEC == 1 && -e /etc/crowdsec ]]; then fail 'Existing CrowdSec configuration'; fi
-for path in /var/log/laravel-traffic /var/lib/laravel-reports /var/lib/laravel-crawler-ips; do
-    [[ ! -e $path ]] || fail "Existing traffic data: $path"
-done
+if (( RECOVERY < 3 )); then
+    for path in /var/log/laravel-traffic /var/lib/laravel-reports /var/lib/laravel-crawler-ips; do
+        [[ ! -e $path && ! -L $path ]] || fail "Existing traffic data: $path"
+    done
+fi # Nginx recovery validates its expected traffic directory separately
 (( FREE_MB >= 20480 )) || fail 'At least 20 GiB free in /var is required; more for actual listings/uploads.'
 CPU_COUNT=$(nproc)
 (( CPU_COUNT >= 2 )) || fail 'At least two vCPUs required.'
@@ -352,11 +363,12 @@ if [[ $PREPARE_ONLY == 1 ]]; then
 fi
 # Preserve a partial application marker once the non-resumable provisioning phase starts.
 install -d -m 0700 "$STATE"
-( umask 077; printf '1\n' > "$STATE/version"; printf '1.2.3\n' > "$STATE/release"; printf '%s\n' "$DOMAIN" > "$STATE/domain" )
+( umask 077; printf '1\n' > "$STATE/version"; printf '1.2.4\n' > "$STATE/release"; printf '%s\n' "$DOMAIN" > "$STATE/domain" )
 prep_finish
 if [[ $BACKUP_ENABLED == 1 ]]; then ( umask 077; printf '%s\n' "$BACKUP_UUID" > "$STATE/backup-uuid" ); fi
 install -m 0600 /dev/null "$LOG"
 fi # preparation versus recovery
+RECORD_PHASE=1
 exec > >(tee -a "$LOG") 2>&1
 WORK=$(mktemp -d /var/tmp/laravel-install.XXXXXXXX)
 trap 'rc=$?; if (( rc != 0 )); then printf "\nInstallation stopped (exit %s, line %s). Inspect %s; do not blindly rerun.\n" "$rc" "$LINENO" "$LOG" >&2; fi' ERR
@@ -544,7 +556,11 @@ sysctl -p /etc/sysctl.d/99-laravel-valkey.conf
 restorecon -F /usr/local/bin/valkey-{server,cli,benchmark,check-aof,check-rdb}
 restorecon -RF /etc/valkey /var/lib/valkey
 systemctl daemon-reload
-systemctl enable --now valkey@durable.service valkey@cache.service
+for name in durable cache; do
+    runuser -u valkey -- test -r "/etc/valkey/$name.conf" || fail "Unreadable Valkey config: $name"
+    runuser -u valkey -- test -w "/var/lib/valkey/$name" || fail "Unwritable Valkey data: $name"
+done
+start_checked valkey@durable.service valkey@cache.service
 verify_private_listener 6379
 verify_private_listener 6380
 [[ $(VALKEYCLI_AUTH="$DURABLE_PASS" /usr/local/bin/valkey-cli -h 127.0.0.1 -p 6379 ping) == PONG ]] || fail 'Durable Valkey check failed.'
@@ -583,7 +599,7 @@ performance-schema=ON
 EOF
 mysql_config_permissions
 runuser -u mysql -- mysqld --validate-config
-systemctl enable --now mysqld
+start_checked mysqld.service
 verify_private_listener 3306
 [[ -z $(ss -H -ltn 'sport = :33060') ]] || fail 'Unexpected MySQL X Protocol listener.'
 TEMP_PASS=$(awk '/temporary password is generated for root@localhost:/ {p=$NF} END{print p}' /var/log/mysqld.log)
@@ -937,7 +953,9 @@ opcache.jit = disable
 EOF
 php_config_permissions
 php-fpm -t
-systemctl enable --now php-fpm
+start_checked php-fpm.service
+[[ -S /run/php-fpm/laravel.sock ]] || fail 'PHP-FPM socket missing.'
+runuser -u nginx -- test -w /run/php-fpm/laravel.sock || fail 'Nginx cannot access PHP-FPM socket.'
 
 step 'Configuring Nginx and the host firewall'
 # Edit only the known top-level worker directives in the vendor configuration.
@@ -1115,7 +1133,9 @@ fi
 fi # nginx recovery resumes below; no repeated migrations, key generation, or log creation
 if (( RECOVERY >= 3 )); then
     step 'Correcting Nginx configuration order and PHP CLI ini readability'
-    mv -- /etc/nginx/conf.d/00-laravel-default.conf /etc/nginx/conf.d/10-laravel-default.conf
+    if [[ $NGINX_RECOVERY_RELEASE == 1.2.2 ]]; then
+        mv -- /etc/nginx/conf.d/00-laravel-default.conf /etc/nginx/conf.d/10-laravel-default.conf
+    fi
     restorecon -F /etc/nginx/conf.d/10-laravel-default.conf
     php_config_permissions
 fi
@@ -1242,8 +1262,8 @@ EOF
     systemctl daemon-reload
     if [[ $CLOUDFLARE_ONLY == 1 ]]; then systemctl enable --now laravel-origin-firewall.service; fi
 fi
-nginx -t
-systemctl enable --now nginx
+step 'Starting Nginx and checking local HTTP readiness'
+start_nginx_checked
 # Host preparation has already preserved SSH and enabled Firewalld. Only open
 # web services here; no database/Valkey/monitoring ports and no global reload.
 systemctl is-active --quiet firewalld || fail 'Firewalld is no longer active.'
@@ -1399,11 +1419,11 @@ AccuracySec=1s
 WantedBy=timers.target
 EOF
 systemctl daemon-reload
-systemctl enable --now laravel-queue.service laravel-scheduler.timer
+start_checked laravel-queue.service laravel-scheduler.timer
 if (( QUEUE_WORKERS == 2 )); then
     cp /etc/systemd/system/laravel-queue.service /etc/systemd/system/laravel-queue-secondary.service
     systemctl daemon-reload
-    systemctl enable --now laravel-queue-secondary.service
+    start_checked laravel-queue-secondary.service
 fi
 
 step 'Final service, version, web and network checks'
@@ -1415,11 +1435,11 @@ for svc in nginx php-fpm mysqld valkey@durable valkey@cache laravel-queue larave
 done
 if [[ -n $TLS_EMAIL ]]; then
     systemctl is-active --quiet laravel-certbot.timer
-    curl --fail --silent --show-error --retry 3 --max-time 20 --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN/up" >/dev/null
-    bad_status=$(curl --silent --show-error --max-time 20 --resolve "$DOMAIN:443:127.0.0.1" -o /dev/null -w '%{http_code}' "https://$DOMAIN/.env")
+    curl --noproxy '*' --fail --silent --show-error --retry 3 --max-time 20 --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN/up" >/dev/null
+    bad_status=$(curl --noproxy '*' --silent --show-error --max-time 20 --resolve "$DOMAIN:443:127.0.0.1" -o /dev/null -w '%{http_code}' "https://$DOMAIN/.env")
 else
-    curl --fail --silent --show-error --retry 3 --max-time 20 --resolve "$DOMAIN:80:127.0.0.1" "http://$DOMAIN/up" >/dev/null
-    bad_status=$(curl --silent --show-error --max-time 20 --resolve "$DOMAIN:80:127.0.0.1" -o /dev/null -w '%{http_code}' "http://$DOMAIN/.env")
+    curl --noproxy '*' --fail --silent --show-error --retry 3 --max-time 20 --resolve "$DOMAIN:80:127.0.0.1" "http://$DOMAIN/up" >/dev/null
+    bad_status=$(curl --noproxy '*' --silent --show-error --max-time 20 --resolve "$DOMAIN:80:127.0.0.1" -o /dev/null -w '%{http_code}' "http://$DOMAIN/.env")
 fi
 [[ $bad_status == 403 || $bad_status == 404 ]] || fail 'Sensitive-file HTTP check failed.'
 # Assert MySQL and Valkey listener addresses are loopback-only.
@@ -2145,7 +2165,7 @@ umask 077
 export LC_ALL=C GOMAXPROCS=2 GOMEMLIMIT=512MiB
 
 if [[ ${1:-} == --version && $# -eq 1 ]]; then
-    printf 'Laravel Production Stack v1.2.3\n'
+    printf 'Laravel Production Stack v1.2.4\n'
     exit 0
 fi
 STATE=/var/lib/laravel-installer
@@ -2269,7 +2289,7 @@ umask 077
 export LC_ALL=C GOMAXPROCS=2 GOMEMLIMIT=512MiB
 
 if [[ ${1:-} == --version && $# -eq 1 ]]; then
-    printf 'Laravel Production Stack v1.2.3\n'
+    printf 'Laravel Production Stack v1.2.4\n'
     exit 0
 fi
 repo=/backup/laravel-restic
@@ -2439,6 +2459,7 @@ npm --version
 unset DB_PASS DURABLE_PASS CACHE_PASS
 printf '%s\n' "$DOMAIN" > "$STATE/complete"
 chmod 0600 "$STATE/complete"
+step 'Installation complete'
 cat <<EOF
 
 SUCCESS: $APP_SCHEME://$DOMAIN

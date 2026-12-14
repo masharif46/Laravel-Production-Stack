@@ -35,8 +35,13 @@ env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/r
 for unit in nginx php-fpm mysqld valkey@durable valkey@cache laravel-queue laravel-scheduler.timer laravel-backup.timer laravel-traffic-report.timer; do
     systemctl is-active --quiet "$unit" || fail "Inactive $unit"
 done
+[[ $(systemctl show nginx -p Type --value) == exec && -z $(systemctl show nginx -p PIDFile --value) ]] || fail 'Unexpected Nginx systemd contract.'
 nginx -t
 php-fpm -t
+# Exercise real systemd stop/start/reload in the isolated VM, not in static CI.
+systemctl restart nginx
+systemctl reload nginx
+systemctl is-active --quiet nginx || fail 'Nginx did not survive restart/reload.' 
 curl --noproxy '*' --fail --silent --show-error --max-time 15 --resolve lps-integration.test:80:127.0.0.1 http://lps-integration.test/up >/dev/null
 status=$(curl --noproxy '*' --silent --show-error --max-time 15 --resolve lps-integration.test:80:127.0.0.1 -o /dev/null -w '%{http_code}' http://lps-integration.test/.env)
 [[ $status == 403 || $status == 404 ]] || fail 'Unexpected sensitive-file HTTP status.'

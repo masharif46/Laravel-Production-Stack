@@ -1,5 +1,12 @@
 # Validation record — Laravel Production Stack
 
+## v1.2.4 local regression record (2026-12-15)
+
+- Verified Bash syntax and help/version commands, exact embedded backup/restore helper equality and all six Bash, eight top-level Python and three PHP heredoc checks. Local PHP 8.4.24 is not target PHP 8.5.
+- 48 local Python tests passed, including both Nginx checkpoint signatures and configuration layouts, refusal of changed log state, foreground unit contract, offline `systemd-analyze verify` with a synthetic vendor unit, and a real isolated Nginx 1.26.3 foreground process returning HTTP 503 on a loopback high port. The latter confirms its PID is the foreground process PID, not real systemd supervision.
+- Existing MySQL/Valkey/PHP permission and recovery tests retained; the new readiness probe and service checks still require a booted target VM. The integration runner now exercises Nginx restart/reload on a disposable AlmaLinux VM.
+- No booted AlmaLinux 10.3 VM, real systemd Nginx startup under enforcing SELinux, certificate issuance, backup/restore drill, optional module test, remote CI, ShellCheck or Gitleaks execution in this environment. The exact reported startup cause is unconfirmed and older Gitleaks finding unresolved. Do not describe this release as fully production-validated.
+
 ## v1.1.0 (2026-12-14)
 
 The following historical checks were recorded in the source V4 bundle on 2026-12-14. They are inherited evidence, not fresh end-to-end testing of this release.

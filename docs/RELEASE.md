@@ -1,6 +1,6 @@
 # Release and repository setup
 
-This bundle prepares v1.2.3. It does not create tags, publish releases, modify GitHub settings or push commits on your behalf.
+This bundle prepares v1.2.4. It does not create tags, publish releases, modify GitHub settings or push commits on your behalf.
 
 ## Before merging
 
@@ -12,14 +12,14 @@ This bundle prepares v1.2.3. It does not create tags, publish releases, modify G
 Example, from the existing checkout after copying and reviewing the files:
 
 ```bash
-git switch -c release/v1.2.3
+git switch -c release/v1.2.4
 git status --short
 git add .github tools tests docs LICENSE VERSION preflight.sh install.sh uninstall.sh backup.sh restore.sh check-updates.sh README.md SECURITY.md CONTRIBUTING.md CHANGELOG.md TESTING.md SHA256SUMS .gitignore
 git diff --cached --stat
 # Review the staged diff and scan it for secrets before committing.
 git diff --cached
-git commit -m "Release v1.2.3: fix Nginx ordering and service permissions"
-git push -u origin release/v1.2.3
+git commit -m "Release v1.2.4: foreground Nginx supervision and guarded recovery"
+git push -u origin release/v1.2.4
 ```
 
 Open a pull request into `main`. After review and successful tests, merge. To publish the tag from the reviewed merged commit:
@@ -27,13 +27,13 @@ Open a pull request into `main`. After review and successful tests, merge. To pu
 ```bash
 git switch main
 git pull --ff-only origin main
-git tag -a v1.2.3 -m "Laravel Production Stack v1.2.3"
-git push origin v1.2.3
+git tag -a v1.2.4 -m "Laravel Production Stack v1.2.4"
+git push origin v1.2.4
 ```
 
-Then open [Releases / New release](https://github.com/masharif46/Laravel-Production-Stack/releases/new), select `v1.2.3`, use the release title `Laravel Production Stack v1.2.3`, and copy the v1.2.3 entry from CHANGELOG.md. Attach the ZIP or TAR.GZ if desired. Only mark the release production-validated after actual staging tests. Do not reuse a tag if it already exists or move a published tag.
+Then open [Releases / New release](https://github.com/masharif46/Laravel-Production-Stack/releases/new), select `v1.2.4`, use the release title `Laravel Production Stack v1.2.4`, and copy the v1.2.4 entry from CHANGELOG.md. Attach the ZIP or TAR.GZ if desired. Only mark the release production-validated after actual staging tests. Do not reuse a tag if it already exists or move a published tag.
 
-If you still want a historical `v1.0.0` release, first identify the exact original v1.0.0 commit and verify its files and checksums. Tag that historical commit, not the v1.2.3 changes. Do not guess the commit SHA or tag a moving branch without review.
+If you still want a historical `v1.0.0` release, first identify the exact original v1.0.0 commit and verify its files and checksums. Tag that historical commit, not the v1.2.4 changes. Do not guess the commit SHA or tag a moving branch without review.
 
 ## GitHub settings (manual administrator actions)
 

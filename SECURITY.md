@@ -2,7 +2,7 @@
 
 ## Scope
 
-Laravel Production Stack v1.2.3 installs and configures root-level services on a dedicated AlmaLinux host. Review every script and deploy to an isolated staging VPS before production. No live production verification or ongoing maintenance commitment is implied by this release. Review upstream security advisories and patch installed dependencies regularly, especially source-built Valkey.
+Laravel Production Stack v1.2.4 installs and configures root-level services on a dedicated AlmaLinux host. Review every script and deploy to an isolated staging VPS before production. No live production verification or ongoing maintenance commitment is implied by this release. Review upstream security advisories and patch installed dependencies regularly, especially source-built Valkey.
 
 ## Reporting vulnerabilities
 

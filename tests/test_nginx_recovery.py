@@ -43,16 +43,20 @@ class NginxRecoveryTests(unittest.TestCase):
         p.chmod(0o640)
         return p
 
-    def validate(self):
+    def validate(self, default_name="00-laravel-default.conf"):
         original = Path.lstat
         def root_fixture(path):
             fields = list(original(path)); fields[4] = 0
             return os.stat_result(fields)
         with patch.object(Path, 'lstat', root_fixture):
-            recovery.validate(self.root, 'example.com', os.getgid(), SOURCE)
+            recovery.validate(self.root, 'example.com', os.getgid(), SOURCE, default_name)
 
     def test_exact_checkpoint(self):
         self.validate()
+
+    def test_exact_startup_checkpoint(self):
+        (self.root/'etc/nginx/conf.d/00-laravel-default.conf').rename(self.root/'etc/nginx/conf.d/10-laravel-default.conf')
+        self.validate('10-laravel-default.conf')
 
     def test_refuse_modified_config(self):
         self.write('/etc/nginx/snippets/laravel-traffic.conf', 'access_log off;\n')
@@ -87,7 +91,7 @@ class NginxRecoveryTests(unittest.TestCase):
         self.assertLess(SOURCE.index('if (( RECOVERY < 3 )); then\nstep'), SOURCE.index('app php artisan key:generate'))
         self.assertLess(SOURCE.index('app php artisan migrate'), SOURCE.index('fi # nginx recovery resumes below'))
         self.assertLess(SOURCE.index('fi # nginx recovery resumes below'), SOURCE.index('mv -- /etc/nginx/conf.d/00-laravel-default.conf'))
-        self.assertLess(SOURCE.index('mysql_config_permissions\nrunuser -u mysql -- mysqld --validate-config'), SOURCE.index('systemctl enable --now mysqld'))
+        self.assertLess(SOURCE.index('mysql_config_permissions\nrunuser -u mysql -- mysqld --validate-config'), SOURCE.index('start_checked mysqld.service'))
         self.assertLess(SOURCE.index('verify_mysql_runtime\n'), SOURCE.index("step 'Creating a Laravel 13 application"))
 
     @unittest.skipUnless(shutil.which('nginx'), 'requires Nginx binary; no service started')

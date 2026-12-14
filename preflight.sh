@@ -5,7 +5,7 @@ export LC_ALL=C
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 usage() {
     cat <<'HELP'
-Laravel Production Stack v1.2.3 - host preflight
+Laravel Production Stack v1.2.4 - host preflight
   bash preflight.sh [--check]   Read-only readiness report; no packages or services changed.
   sudo bash preflight.sh --prepare   Prepare host only; prompts for domain and TLS email.
   sudo bash preflight.sh --resume    Continue host preparation after a required reboot.
@@ -17,6 +17,7 @@ Check-mode exit codes: 0 = no local blockers or preparation items detected;
 Preparation may exit 75 for a required reboot; re-run --resume after reboot.
 Use a fresh AlmaLinux 10.3 host, provider console access and a snapshot.
 Set BACKUP_ENABLED=0 only if deliberately providing your own backup solution.
+For an existing or partial stack, use sudo bash tools/doctor.sh instead of fresh-host preflight.
 DOMAIN is optional for --check. Prepare mode uses the same options as install.sh.
 Cloudflare is optional. No DNS token is required for direct HTTPS.
 Neither mode formats disks, creates partitions or edits provider DNS/firewall.
@@ -25,7 +26,7 @@ HELP
 }
 case ${1:---check} in
     --help|-h) [[ $# == 1 ]] || exit 2; usage; exit 0;;
-    --version) [[ $# == 1 ]] || exit 2; printf 'Laravel Production Stack v1.2.3\n'; exit 0;;
+    --version) [[ $# == 1 ]] || exit 2; printf 'Laravel Production Stack v1.2.4\n'; exit 0;;
     --prepare) [[ $# == 1 ]] || exit 2; exec bash "$ROOT/install.sh" --prepare-only;;
     --resume) [[ $# == 1 ]] || exit 2; exec bash "$ROOT/install.sh" --prepare-only --resume;;
     --check) [[ $# -le 1 ]] || exit 2;;
@@ -40,7 +41,7 @@ review() { printf '[PREPARE] %s\n' "$*"; pending=$((pending+1)); }
 block() { printf '[BLOCK]   %s\n' "$*"; blockers=$((blockers+1)); }
 setting=${BACKUP_ENABLED:-1}
 case $setting in 0|1) ;; *) block 'BACKUP_ENABLED must be 0 or 1.';; esac
-printf 'Laravel Production Stack v1.2.3 - read-only preflight\n\n'
+printf 'Laravel Production Stack v1.2.4 - read-only preflight\n\n'
 if [[ $EUID == 0 ]]; then ok 'Root access'; else review 'Run as root for complete service and disk inspection.'; fi
 if [[ -r /etc/os-release ]]; then
     # shellcheck disable=SC1091
@@ -138,6 +139,7 @@ if command -v python3 >/dev/null; then
     if python3 -B "$ROOT/tools/checksums.py" --check && bash "$ROOT/tests/smoke.sh" && python3 -B "$ROOT/tests/validate_embedded.py" --allow-missing-php; then ok 'Release integrity and available static checks'; else block 'Release integrity or static validation failed'; fi
 fi
 printf '\nSummary: %d local blockers; %d preparation/review items.\n' "$blockers" "$pending"
+if [[ -d /var/lib/laravel-installer ]]; then info 'Existing installation: use tools/doctor.sh and the documented checkpoint recovery; do not start fresh.'; fi
 info 'Verify snapshot, second SSH connection, CI/Gitleaks, provider firewall and public DNS independently.'
 if (( blockers > 0 )); then exit 1; fi
 if (( pending > 0 )); then exit 10; fi

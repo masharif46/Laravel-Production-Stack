@@ -78,5 +78,5 @@ recovery_begin() {
     cp -a -- "$STATE" "$archive/state"
     cp -p -- "$LOG" "$archive/laravel-install.log"
     printf 'Original state and log preserved at %s\n' "$archive"
-    (umask 077; printf '1.2.3\n' > "$STATE/release"; printf '%s\n' "$archive" > "$STATE/security-recovery-started")
+    (umask 077; printf '1.2.4\n' > "$STATE/release"; printf '%s\n' "$archive" > "$STATE/security-recovery-started")
 }

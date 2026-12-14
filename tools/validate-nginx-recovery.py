@@ -45,14 +45,16 @@ def safe_file(path, gid=None, mode=None):
         raise ValueError(f'Unsafe file: {path.name}')
 
 
-def validate(root, domain, gid, source):
+def validate(root, domain, gid, source, default_name="00-laravel-default.conf"):
+    if default_name not in {"00-laravel-default.conf", "10-laravel-default.conf"}:
+        raise ValueError("Unexpected default server filename")
     for old, new in FILES.items():
-        p = root / old.lstrip('/')
+        p = root / old.replace("00-laravel-default.conf", default_name).lstrip('/')
         safe_file(p)
         if p.read_text() != template(source, new, domain):
             raise ValueError(f'Unexpected generated configuration: {old}')
     conf = root / 'etc/nginx/conf.d'
-    if set(p.name for p in conf.glob('*.conf')) != {'00-laravel-default.conf','01-laravel-traffic.conf','laravel.conf'}:
+    if set(p.name for p in conf.glob('*.conf')) != {default_name,'01-laravel-traffic.conf','laravel.conf'}:
         raise ValueError('Unexpected Nginx conf.d contents')
     main = root / 'etc/nginx/nginx.conf'
     safe_file(main)
@@ -99,7 +101,7 @@ def validate(root, domain, gid, source):
 
 if __name__ == '__main__':
     try:
-        validate(Path('/'), sys.argv[1], grp.getgrnam('laravel').gr_gid, (ROOT/'install.sh').read_text())
+        validate(Path('/'), sys.argv[1], grp.getgrnam('laravel').gr_gid, (ROOT/'install.sh').read_text(), sys.argv[2] if len(sys.argv) > 2 else '00-laravel-default.conf')
     except (ValueError, OSError, KeyError) as exc:
         # Never print input config contents, including .env secrets.
         sys.exit(f'Nginx checkpoint validation failed: {exc}')

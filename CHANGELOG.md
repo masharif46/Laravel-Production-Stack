@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.2.4] - 2026-12-15
+
+- Supervise the actual Nginx foreground master with a systemd `Type=exec` drop-in, avoiding the forking/PID-file readiness handshake. Validate the effective command, restore SELinux labels, verify local HTTP readiness and the direct HTTP-01 webroot before opening ingress.
+- Fix the fresh-host traffic-directory guard that blocked valid Nginx recovery. Add a narrow continuation for the reported v1.2.3 line-1246 startup failure, preserving the existing application key, migrations, credentials and traffic logs. Retain the previous v1.2.1/v1.2.2 checkpoint modes.
+- Check Valkey configuration/data access, PHP-FPM socket access, and service start results. Record the current major installation phase and provide a read-only `tools/doctor.sh` diagnostic. Do not blindly resume arbitrary failures.
+- Uninstaller recognizes the new drop-in; keep cold backup and explicit purge safeguards. Retain preflight, MySQL RPM exclusions/tuning, Laravel file permissions, Nginx log order, backups, analytics and optional integrations. Expand disposable-VM restart/reload checks.
+- Local regression and foreground-process tests are not a live AlmaLinux installation. The exact reported Nginx startup cause remains unconfirmed.
+
 ## [1.2.3] - 2026-12-15
 
 - Fix Nginx include ordering: define log formats and rate-limit zones before the default HTTP server references them. Recognize both historical and corrected filenames during uninstall.
