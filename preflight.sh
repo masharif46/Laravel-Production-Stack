@@ -5,7 +5,7 @@ export LC_ALL=C
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 usage() {
     cat <<'HELP'
-Laravel Production Stack v1.2.4 - host preflight
+Laravel Production Stack v1.2.5 - host preflight
   bash preflight.sh [--check]   Read-only readiness report; no packages or services changed.
   sudo bash preflight.sh --prepare   Prepare host only; prompts for domain and TLS email.
   sudo bash preflight.sh --resume    Continue host preparation after a required reboot.
@@ -26,7 +26,7 @@ HELP
 }
 case ${1:---check} in
     --help|-h) [[ $# == 1 ]] || exit 2; usage; exit 0;;
-    --version) [[ $# == 1 ]] || exit 2; printf 'Laravel Production Stack v1.2.4\n'; exit 0;;
+    --version) [[ $# == 1 ]] || exit 2; printf 'Laravel Production Stack v1.2.5\n'; exit 0;;
     --prepare) [[ $# == 1 ]] || exit 2; exec bash "$ROOT/install.sh" --prepare-only;;
     --resume) [[ $# == 1 ]] || exit 2; exec bash "$ROOT/install.sh" --prepare-only --resume;;
     --check) [[ $# -le 1 ]] || exit 2;;
@@ -41,7 +41,7 @@ review() { printf '[PREPARE] %s\n' "$*"; pending=$((pending+1)); }
 block() { printf '[BLOCK]   %s\n' "$*"; blockers=$((blockers+1)); }
 setting=${BACKUP_ENABLED:-1}
 case $setting in 0|1) ;; *) block 'BACKUP_ENABLED must be 0 or 1.';; esac
-printf 'Laravel Production Stack v1.2.4 - read-only preflight\n\n'
+printf 'Laravel Production Stack v1.2.5 - read-only preflight\n\n'
 if [[ $EUID == 0 ]]; then ok 'Root access'; else review 'Run as root for complete service and disk inspection.'; fi
 if [[ -r /etc/os-release ]]; then
     # shellcheck disable=SC1091
@@ -63,7 +63,7 @@ if (( cpu >= 2 )); then ok "$cpu vCPU"; else block 'At least two vCPU required';
 if (( ram >= 7000 )); then ok "$ram MiB total RAM"; else block 'At least 7000 MiB visible RAM required'; fi
 if (( space >= 20480 )); then ok "$space MiB free in /var"; else block 'At least 20 GiB free in /var required'; fi
 if [[ ${INSTALL_MONITORING:-0} == 1 ]] && (( cpu < 4 || ram < 14000 || space < 30720 )); then block 'Optional monitoring requires 4 vCPU, 14000 MiB RAM and 30 GiB free /var'; fi
-for path in /var/lib/laravel-installer /var/www/laravel /root/.laravel-mysql-root.cnf /var/lib/classifieds-installer /var/www/classifieds /var/lib/mysql /var/lib/valkey /etc/valkey /etc/nginx /etc/php-fpm.d; do
+for path in /var/lib/laravel-installer /var/www/laravel /root/.laravel-mysql-root.cnf /var/lib/classifieds-installer /var/www/classifieds /root/.classifieds-mysql-root.cnf /var/log/laravel-traffic /var/lib/laravel-reports /var/lib/laravel-crawler-ips /var/lib/mysql /var/lib/valkey /etc/valkey /etc/nginx /etc/php-fpm.d; do
     if [[ -e $path || -L $path ]]; then block "Existing application/service path: $path"; fi
 done
 if command -v rpm >/dev/null; then
@@ -71,6 +71,9 @@ if command -v rpm >/dev/null; then
         if rpm -q "$pkg" >/dev/null 2>&1; then block "Existing package: $pkg"; fi
     done
 fi
+for account in laravel laravel-build valkey; do
+    if getent passwd "$account" >/dev/null; then block "Existing system account: $account"; fi
+done
 if command -v ss >/dev/null; then
     for port in 80 443 3306 33060 6379 6380; do
         if [[ -n $(ss -H -ltn "sport = :$port") ]]; then block "TCP port $port is occupied"; fi

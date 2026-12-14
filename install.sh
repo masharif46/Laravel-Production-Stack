@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Laravel Production Stack v1.2.4 - fresh-host installer for AlmaLinux 10.3 / Laravel 13.
+# Laravel Production Stack v1.2.5 - fresh-host installer for AlmaLinux 10.3 / Laravel 13.
 # Traffic-first public-IP deployment; optional standard Cloudflare CDN/WAF.
 # No Zero Trust/Tunnel. Optional monitoring has cgroup v2 resource ceilings.
 # Review before running. Installs services, updates packages and changes firewall/SELinux policy.
@@ -10,7 +10,7 @@ umask 027
 export LC_ALL=C
 
 if [[ ${1:-} == --version && $# -eq 1 ]]; then
-    printf 'Laravel Production Stack v1.2.4\n'
+    printf 'Laravel Production Stack v1.2.5\n'
     exit 0
 fi
 
@@ -68,7 +68,7 @@ BACKUP_KEY=/root/.laravel-restic-password
 
 usage() {
     cat <<'EOF'
-Laravel Production Stack v1.2.4 - fresh AlmaLinux 10.3 server installer (x86_64 or aarch64, 8 GB RAM minimum; tuned for 8 vCPU / 16 GB RAM).
+Laravel Production Stack v1.2.5 - fresh AlmaLinux 10.3 server installer (x86_64 or aarch64, 8 GB RAM minimum; tuned for 8 vCPU / 16 GB RAM).
   sudo bash install.sh  # prompts for domain and email; direct HTTPS, no Cloudflare
   sudo env DOMAIN=example.com TLS_EMAIL=admin@example.com bash install.sh
   sudo bash install.sh --resume  # resume preparation or continue after standalone preflight
@@ -363,7 +363,7 @@ if [[ $PREPARE_ONLY == 1 ]]; then
 fi
 # Preserve a partial application marker once the non-resumable provisioning phase starts.
 install -d -m 0700 "$STATE"
-( umask 077; printf '1\n' > "$STATE/version"; printf '1.2.4\n' > "$STATE/release"; printf '%s\n' "$DOMAIN" > "$STATE/domain" )
+( umask 077; printf '1\n' > "$STATE/version"; printf '1.2.5\n' > "$STATE/release"; printf '%s\n' "$DOMAIN" > "$STATE/domain" )
 prep_finish
 if [[ $BACKUP_ENABLED == 1 ]]; then ( umask 077; printf '%s\n' "$BACKUP_UUID" > "$STATE/backup-uuid" ); fi
 install -m 0600 /dev/null "$LOG"
@@ -2165,7 +2165,7 @@ umask 077
 export LC_ALL=C GOMAXPROCS=2 GOMEMLIMIT=512MiB
 
 if [[ ${1:-} == --version && $# -eq 1 ]]; then
-    printf 'Laravel Production Stack v1.2.4\n'
+    printf 'Laravel Production Stack v1.2.5\n'
     exit 0
 fi
 STATE=/var/lib/laravel-installer
@@ -2289,7 +2289,7 @@ umask 077
 export LC_ALL=C GOMAXPROCS=2 GOMEMLIMIT=512MiB
 
 if [[ ${1:-} == --version && $# -eq 1 ]]; then
-    printf 'Laravel Production Stack v1.2.4\n'
+    printf 'Laravel Production Stack v1.2.5\n'
     exit 0
 fi
 repo=/backup/laravel-restic

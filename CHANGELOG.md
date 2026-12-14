@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.5] - 2026-12-15
+
+- Added explicit `--clean-reset` uninstallation mode for disposable dedicated hosts: full local purge, shared tool and recorded certificate removal, no new cold archive, exact recognized backup and recovery archive cleanup, Restic package/key/repository removal.
+- Default data-preserving uninstall and verified cold-archive behavior remain unchanged. Destructive reset requires a separate typed confirmation, trusted installer state, mounted separate backup disk with matching UUID, safe ownership/path checks, and review of DNF dependencies.
+- Added provisioning/maintenance lock coordination, failure phase reporting and automatic post-reset preflight; preflight also checks residual traffic paths and dedicated service accounts.
+- Installation behavior and upstream version selections are unchanged from v1.2.4 apart from release identifiers. This is not a pristine OS rollback or a secure erase.
+
 ## [1.2.4] - 2026-12-15
 
 - Supervise the actual Nginx foreground master with a systemd `Type=exec` drop-in, avoiding the forking/PID-file readiness handshake. Validate the effective command, restore SELinux labels, verify local HTTP readiness and the direct HTTP-01 webroot before opening ingress.

@@ -31,7 +31,7 @@ jobs:
         run: |
           shellcheck --version
           scripts=(install.sh uninstall.sh backup.sh restore.sh check-updates.sh preflight.sh tests/*.sh tools/*.sh)
-          shellcheck --severity=warning "${scripts[@]}" || echo 'Review ShellCheck warning/error output below; warnings are advisory in v1.2.4.'
+          shellcheck --severity=warning "${scripts[@]}" || echo 'Review ShellCheck warning/error output below; warnings are advisory in v1.2.5.'
           shellcheck --severity=error "${scripts[@]}"
   almalinux-smoke:
     name: AlmaLinux 10.3 CLI smoke (no services)

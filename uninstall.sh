@@ -2,13 +2,14 @@
 # Matching uninstaller for install.sh (dedicated AlmaLinux 10 host).
 # Default is a read-only plan. --uninstall stops services and removes the stack.
 # --purge-data additionally removes local data, after a checked cold archive.
+# --clean-reset is an explicit disposable-host reset WITHOUT a new archive.
 # No arbitrary paths, database SQL drops, firewall flush, or OS rollback.
 set -Eeuo pipefail
 umask 077
 export LC_ALL=C
 
 if [[ ${1:-} == --version && $# -eq 1 ]]; then
-    printf 'Laravel Production Stack v1.2.4\n'
+    printf 'Laravel Production Stack v1.2.5\n'
     exit 0
 fi
 
@@ -16,10 +17,12 @@ STATE=/var/lib/laravel-installer
 APP=/var/www/laravel
 ROOT_CNF=/root/.laravel-mysql-root.cnf
 BACKUP_PARENT=/backup
-apply=0 purge=0 tools=0 partial=0 yes=0 purge_cert=0
+apply=0 purge=0 tools=0 partial=0 yes=0 purge_cert=0 clean_reset=0
+expected_uuid= backup_dir_given=0
+SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 usage() {
     cat <<'EOF'
-Uninstall Laravel Production Stack v1.2.4 (AlmaLinux 10, dedicated server only)
+Uninstall Laravel Production Stack v1.2.5 (AlmaLinux 10, dedicated server only)
 
   sudo bash uninstall.sh [options]
 
@@ -35,6 +38,14 @@ Uninstall Laravel Production Stack v1.2.4 (AlmaLinux 10, dedicated server only)
   --purge-certificate   With --uninstall --purge-data: use Certbot to delete the
                         exact installed domain's local certificate lineage and
                         remove the copied DNS credentials. Does not revoke it.
+  --clean-reset         Dedicated disposable server only: implies --purge-data,
+                        --remove-shared-tools, --purge-certificate, --allow-partial.
+                        No new cold archive; deletes known old Laravel backups
+                        and their local password, plus the dedicated Restic RPM.
+                        Requires exact typed confirmation even with --yes.
+                        /backup must be the verified separate filesystem.
+  --backup-uuid UUID    For --clean-reset when installer has no recorded UUID;
+                        must match mounted /backup. Never overrides a mismatch.
   --allow-partial       Allow a failed/unfinished v1 installation with its
                         installer state directory but no completion marker.
   --backup-dir DIR      Existing root-owned, non-group/world-writable directory
@@ -46,6 +57,8 @@ Examples:
   sudo bash uninstall.sh
   sudo bash uninstall.sh --uninstall
   sudo bash uninstall.sh --uninstall --purge-data --remove-shared-tools
+  sudo bash uninstall.sh --dry-run --clean-reset
+  sudo bash uninstall.sh --uninstall --clean-reset
 
 Run only on a dedicated v1 server. Uninstallation causes downtime. Take a VPS
 snapshot first. The installer records a V1 marker but not a complete pre-install inventory;
@@ -65,15 +78,23 @@ while (( $# )); do
         --purge-data) purge=1;;
         --remove-shared-tools) tools=1;;
         --purge-certificate) purge_cert=1;;
+        --clean-reset) clean_reset=1;;
+        --backup-uuid) shift; (( $# )) || fail '--backup-uuid needs a UUID'; expected_uuid=$1;;
         --allow-partial) partial=1;;
         --yes) yes=1;;
-        --backup-dir) shift; (( $# )) || fail '--backup-dir needs a directory'; BACKUP_PARENT=$1;;
+        --backup-dir) shift; (( $# )) || fail '--backup-dir needs a directory'; BACKUP_PARENT=$1; backup_dir_given=1;;
         -h|--help) usage; exit 0;;
         *) fail "Unknown option: $1 (use --help)";;
     esac
     shift
 done
 (( !(seen_dry && apply) )) || fail 'Choose --dry-run or --uninstall, not both.'
+if (( clean_reset )); then
+    (( !backup_dir_given )) || fail '--clean-reset cannot be combined with --backup-dir.'
+    purge=1; tools=1; purge_cert=1; partial=1
+else
+    [[ -z $expected_uuid ]] || fail '--backup-uuid requires --clean-reset.'
+fi
 (( !purge_cert || purge )) || fail '--purge-certificate requires --purge-data.'
 # Dry run may include purge/tool flags to preview a destructive plan.
 [[ $EUID -eq 0 ]] || fail 'Run with sudo (root is required to inspect the install).'
@@ -82,20 +103,32 @@ source /etc/os-release
 [[ ${ID:-} == almalinux && ${VERSION_ID%%.*} == 10 ]] || fail 'This uninstaller targets AlmaLinux 10 only.'
 [[ -d /run/systemd/system ]] || fail 'Run on a booted systemd host, not a chroot.'
 [[ -d $STATE && ! -L $STATE && $(stat -c %u "$STATE") == 0 ]] || fail 'Trusted installer state directory not found. Refusing to guess ownership.'
+private_root_file() {
+    [[ -f $1 && ! -L $1 && $(stat -c %u "$1") == 0 ]] || return 1
+    (( (8#$(stat -c %a "$1") & 0022) == 0 ))
+}
 state_mode=$(stat -c %a "$STATE")
 (( (8#$state_mode & 0022) == 0 )) || fail 'Installer state directory is writable by non-root.'
-[[ -f $STATE/version && ! -L $STATE/version && $(stat -c %u "$STATE/version") == 0 && $(<"$STATE/version") == 1 ]] || fail 'V1 ownership marker missing; use the correct version uninstaller.'
+private_root_file "$STATE/version" && [[ $(<"$STATE/version") == 1 ]] || fail 'V1 ownership marker missing; use the correct version uninstaller.'
 DOMAIN=''
 if [[ -f $STATE/complete && ! -L $STATE/complete ]]; then
-    [[ $(stat -c %u "$STATE/complete") == 0 ]] || fail 'Untrusted completion marker.'
+    private_root_file "$STATE/complete" || fail 'Untrusted completion marker.'
     DOMAIN=$(<"$STATE/complete")
     [[ ${#DOMAIN} -le 253 && $DOMAIN =~ ^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$ ]] || fail 'Invalid domain in installer state.'
 else
+    [[ ! -e $STATE/complete && ! -L $STATE/complete ]] || fail 'Unsafe completion marker.'
     (( partial )) || fail 'No completion marker. If this is a failed v1 install, use --allow-partial.'
-    warn 'Partial installation: only known paths/packages will be considered; certificate deletion is not available.'
+    if (( clean_reset )); then
+        private_root_file "$STATE/domain" || fail 'Missing trusted recorded domain for partial clean reset.'
+        DOMAIN=$(<"$STATE/domain")
+        [[ ${#DOMAIN} -le 253 && $DOMAIN =~ ^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$ ]] || fail 'Invalid recorded domain.'
+        warn 'Partial reset: using the trusted recorded domain; only known paths/packages are selected.'
+    else
+        warn 'Partial installation: only known paths/packages will be considered; certificate deletion is not available.'
+    fi
 fi
 (( !purge_cert )) || [[ -n $DOMAIN ]] || fail 'Cannot identify the certificate lineage safely.'
-for cmd in systemctl rpm dnf tar gzip sha256sum realpath stat flock findmnt; do
+for cmd in systemctl rpm dnf tar gzip sha256sum realpath stat flock findmnt mountpoint pgrep; do
     command -v "$cmd" >/dev/null || fail "Missing required command: $cmd"
 done
 
@@ -129,6 +162,7 @@ candidates=(nginx mysql-community-server mysql-community-client mysql-community-
 if (( monitor )); then candidates+=(grafana loki alloy); fi
 if (( crowd )); then candidates+=(crowdsec); fi
 if (( tools )); then candidates+=(nodejs npm goaccess certbot python3-certbot python3-certbot-dns-cloudflare); fi
+if (( clean_reset )); then candidates+=(restic); fi
 packages=()
 for p in "${candidates[@]}"; do if rpm -q "$p" >/dev/null 2>&1; then packages+=("$p"); fi; done
 
@@ -164,6 +198,7 @@ if (( tools )); then custom+=(/usr/local/bin/composer); fi
 data=("$APP" /var/lib/laravel-app /var/lib/laravel-build /var/lib/mysql /var/lib/valkey /etc/valkey "$ROOT_CNF" /var/log/mysqld.log /var/log/nginx /var/log/php-fpm /var/cache/nginx /var/log/laravel-traffic /var/lib/laravel-reports /var/lib/laravel-crawler-ips /var/log/laravel-install.log /etc/nginx /etc/php-fpm.d /var/cache/laravel-restic)
 if (( monitor )); then data+=(/etc/laravel-monitoring /var/lib/laravel-monitoring /var/lib/grafana /var/log/grafana /etc/grafana /etc/alloy /etc/loki /var/lib/alloy /var/lib/loki /root/.laravel-grafana.env); fi
 if (( crowd )); then data+=(/etc/crowdsec /var/lib/crowdsec /var/log/crowdsec.log /var/log/crowdsec_api.log); fi
+if (( clean_reset )); then data+=(/var/lib/mysql-keyring); fi
 # Certificate paths are never removed by raw rm; Certbot manages its lineage.
 cert_paths=(/etc/letsencrypt/laravel-secrets)
 if [[ -n $DOMAIN ]]; then cert_paths+=("/etc/letsencrypt/live/$DOMAIN" "/etc/letsencrypt/archive/$DOMAIN" "/etc/letsencrypt/renewal/$DOMAIN.conf"); fi
@@ -179,7 +214,7 @@ BACKUP_PARENT=$(realpath -e -- "$BACKUP_PARENT")
 if [[ $BACKUP_PARENT == /backup || $BACKUP_PARENT == /backup/* ]]; then
     mountpoint -q /backup || fail '/backup must be mounted; refusing root filesystem fallback.'
     [[ $(stat -c %d /backup) != $(stat -c %d /) ]] || fail 'Backup filesystem is root disk.'
-    if [[ -f $STATE/backup-uuid ]]; then [[ $(findmnt -n -o UUID --mountpoint /backup) == $(<"$STATE/backup-uuid") ]] || fail 'Backup mount UUID mismatch.'; fi
+    if [[ -e $STATE/backup-uuid || -L $STATE/backup-uuid ]]; then private_root_file "$STATE/backup-uuid" || fail 'Untrusted backup UUID marker.'; [[ $(findmnt -n -o UUID --mountpoint /backup) == $(<"$STATE/backup-uuid") ]] || fail 'Backup mount UUID mismatch.'; fi
 fi
 [[ $BACKUP_PARENT != /backup/laravel-restic && $BACKUP_PARENT != /backup/laravel-restic/* && $BACKUP_PARENT != /backup/.laravel-v1-stage && $BACKUP_PARENT != /backup/.laravel-v1-stage/* ]] || fail 'Cold backup cannot be stored inside the Restic repository/staging directory.' 
 [[ $(stat -c %u "$BACKUP_PARENT") == 0 ]] || fail 'Backup directory must be owned by root.'
@@ -188,6 +223,73 @@ mode=$(stat -c %a "$BACKUP_PARENT")
 for p in "${backup_candidates[@]}"; do
     [[ $BACKUP_PARENT != "$p" && $BACKUP_PARENT != "$p/"* ]] || fail "Backup directory is inside a removal or archive target: $p"
 done
+# Clean reset requires a verified disk even on a partial/no-backup install.
+# Never sweep /backup or delete any path chosen by an argument.
+reset_targets=()
+check_reset_disk() {
+    local actual recorded=''
+    [[ -d /backup && ! -L /backup && $(realpath -e /backup) == /backup ]] || fail 'Unsafe /backup path.'
+    [[ $(stat -c %u /backup) == 0 ]] || fail 'Backup mount must be root-owned.'
+    (( (8#$(stat -c %a /backup) & 0022) == 0 )) || fail 'Backup mount writable by non-root.'
+    mountpoint -q /backup || fail 'Clean reset requires mounted /backup.'
+    [[ $(stat -c %d /backup) != $(stat -c %d /) ]] || fail 'Backup is on root filesystem.'
+    actual=$(findmnt -n -o UUID --mountpoint /backup) || fail 'Cannot read backup UUID.'
+    [[ $actual =~ ^[A-Za-z0-9-]+$ ]] || fail 'Missing or invalid backup UUID.'
+    if exists "$STATE/backup-uuid"; then
+        private_root_file "$STATE/backup-uuid" || fail 'Untrusted backup UUID marker.'
+        recorded=$(<"$STATE/backup-uuid")
+        [[ $recorded == "$actual" ]] || fail 'Recorded backup UUID mismatch.'
+    fi
+    [[ -n $recorded || -n $expected_uuid ]] || fail 'No recorded UUID; verify lsblk/findmnt and supply --backup-uuid UUID.'
+    [[ -z $expected_uuid || $expected_uuid == "$actual" ]] || fail 'Supplied backup UUID mismatch.'
+    printf 'Verified reset backup UUID: %s\n' "$actual"
+}
+assert_reset_target() {
+    local p=$1 m mounts
+    [[ ! -L $p ]] || fail "Reset target is a symlink: $p"
+    exists "$p" || return 0
+    [[ $(stat -c %u "$p") == 0 ]] || fail "Reset target not root-owned: $p"
+    [[ $(realpath -e -- "$p") == "$p" ]] || fail "Noncanonical reset target: $p"
+    if [[ $p == /root/.laravel-restic-password ]]; then
+        private_root_file "$p" || fail 'Unsafe Restic password file.'
+    else
+        [[ -d $p ]] || fail "Expected reset directory: $p"
+        (( (8#$(stat -c %a "$p") & 0022) == 0 )) || fail "Reset directory writable by non-root: $p"
+    fi
+    mounts=$(findmnt -rn -o TARGET) || fail 'Cannot inspect mounts.'
+    while IFS= read -r m; do
+        [[ $m != "$p" && $m != "$p/"* ]] || fail "Mounted reset target: $m"
+    done <<< "$mounts"
+}
+plan_reset_targets() {
+    local p name
+    reset_targets=()
+    check_reset_disk
+    # Match only the names produced by this project's mktemp calls.
+    for p in /backup/laravel-uninstall-*; do
+        exists "$p" || continue
+        name=${p##*/}
+        [[ $name =~ ^laravel-uninstall-[0-9]{8}T[0-9]{6}Z\.[A-Za-z0-9]{8}$ ]] || fail "Unexpected backup name: $p; review manually."
+        reset_targets+=("$p")
+    done
+    for p in /var/lib/laravel-{rpm,security,nginx}-failure.*; do
+        exists "$p" || continue
+        name=${p##*/}
+        [[ $name =~ ^laravel-(rpm|security|nginx)-failure\.[A-Za-z0-9]{8}$ ]] || fail "Unexpected recovery archive: $p"
+        reset_targets+=("$p")
+    done
+    for p in /backup/laravel-restic /backup/.laravel-v1-stage /root/.laravel-restic-password; do
+        if exists "$p"; then reset_targets+=("$p"); fi
+    done
+    for p in "${reset_targets[@]}"; do assert_reset_target "$p"; done
+}
+if (( clean_reset )); then
+    plan_reset_targets
+    # Certbot must manage any existing lineage. Do not guess an orphan lineage.
+    if any_exists "/etc/letsencrypt/live/$DOMAIN" "/etc/letsencrypt/archive/$DOMAIN" "/etc/letsencrypt/renewal/$DOMAIN.conf"; then
+        [[ -f /etc/letsencrypt/renewal/$DOMAIN.conf && ! -L /etc/letsencrypt/renewal/$DOMAIN.conf ]] || fail 'Orphan certificate files; review manually before clean reset.'
+    fi
+fi
 if (( purge )); then
     # Refuse mounted data/config trees rather than deleting external volumes.
     mounts=$(findmnt -rn -o TARGET) || fail 'Cannot inspect mountpoints.'
@@ -209,22 +311,50 @@ printf '\nInstalled RPMs explicitly selected for removal:\n'
 if (( ${#packages[@]} )); then printf '  %s\n' "${packages[@]}"; else printf '  (none)\n'; fi
 printf '\nCustom files/binaries removed if present:\n'; for p in "${custom[@]}"; do if exists "$p"; then printf '  %s\n' "$p"; fi; done
 if (( purge )); then
-    printf '\nPURGE: local data/configuration removed AFTER backup:\n'; for p in "${data[@]}" "$STATE"; do if exists "$p"; then printf '  %s\n' "$p"; fi; done
+    if (( clean_reset )); then printf '\nPURGE: local data/configuration removed WITHOUT a new backup:\n'; else printf '\nPURGE: local data/configuration removed AFTER backup:\n'; fi; for p in "${data[@]}" "$STATE"; do if exists "$p"; then printf '  %s\n' "$p"; fi; done
 else
     printf '\nPreserve website, database, Valkey, reports, credentials and installer state.\n'
 fi
 if (( purge_cert )); then printf 'Delete local certificate lineage: %s (no revocation).\n' "$DOMAIN"; else printf 'Keep local certificate lineage and copied Cloudflare credentials.\n'; fi
 if (( !tools )); then printf 'Keep shared tools: Composer, Node.js/npm, GoAccess, Certbot and DNS plugin.\n'; fi
-printf 'Always preserve /backup/laravel-restic, /backup mount and /root/.laravel-restic-password; Restic RPM retained.\n'
+if (( clean_reset )); then
+    printf '\nCLEAN RESET: NO NEW BACKUP. Permanently delete the following existing backup/recovery paths:\n'
+    if (( ${#reset_targets[@]} )); then printf '  %s\n' "${reset_targets[@]}"; else printf '  (none)\n'; fi
+    printf 'Preserve /backup mount, filesystem and unrelated files. No secure disk erase.\n'
+else
+    printf 'Always preserve /backup/laravel-restic, /backup mount and /root/.laravel-restic-password; Restic RPM retained.\n'
+fi
 printf 'Keep SELinux enforcement, SSH, firewalld and its existing zone rules, OS updates, shared dependencies/repositories.\n'
 warn 'DNF may remove dependent packages. V1 does not record a complete pre-install package or configuration inventory.'
 if (( !apply )); then printf '\nDRY RUN: no changes made. Add --uninstall to execute this plan.\n'; exit 0; fi
 
+# Confirmation comes before stopping any service or creating any archive.
+if (( clean_reset )); then
+    printf '\nWARNING: This destroys the site, database and selected backups WITHOUT a new backup.\n'
+    printf 'Type DELETE LARAVEL DATA AND BACKUPS to continue: '
+    IFS= read -r confirmation || fail 'Confirmation not received; nothing changed.'
+    [[ $confirmation == 'DELETE LARAVEL DATA AND BACKUPS' ]] || fail 'Confirmation did not match; nothing changed.'
+fi
 # Lock only on actual execution; dry run does not create files.
+install -d -m 0700 /run/laravel-provision
+[[ ! -L /run/laravel-provision && $(stat -c '%u:%a' /run/laravel-provision) == 0:700 ]] || fail 'Untrusted installer lock directory.'
+exec 7>/run/laravel-provision/install.lock
+flock -n 7 || fail 'An installer is running; retry after completion.'
+# Recheck the ownership marker after obtaining the provisioning lock.
+private_root_file "$STATE/version" && [[ $(<"$STATE/version") == 1 ]] || fail 'Installer state changed; preview again.'
+if (( clean_reset )); then
+    if private_root_file "$STATE/complete"; then current_domain=$(<"$STATE/complete"); else private_root_file "$STATE/domain" || fail 'Recorded domain changed.'; current_domain=$(<"$STATE/domain"); fi
+    [[ $current_domain == "$DOMAIN" ]] || fail 'Recorded domain changed; preview again.'
+    check_reset_disk
+    for p in "${reset_targets[@]}"; do assert_reset_target "$p"; done
+fi
 exec 9>/run/laravel-maintenance.lock
 flock -n 9 || fail 'A backup, restore, update or uninstall is running; retry after completion.'
 BACKUP=''
-trap 'rc=$?; if (( rc != 0 )); then printf "\nUninstall stopped (exit %s, line %s). Services may remain stopped. Backup directory: %s\n" "$rc" "$LINENO" "${BACKUP:-not created}" >&2; fi' EXIT
+phase=initialization
+trap 'rc=$?; if (( rc != 0 )); then printf "\nUninstall stopped (exit %s, phase %s). Services may remain stopped. Backup directory: %s\n" "$rc" "$phase" "${BACKUP:-not created}" >&2; fi' EXIT
+phase=archive-preparation
+if (( !clean_reset )); then
 step 'Creating private backup directory and recording system state'
 BACKUP=$(mktemp -d -- "$BACKUP_PARENT/laravel-uninstall-$(date -u +%Y%m%dT%H%M%SZ).XXXXXXXX")
 chmod 0700 "$BACKUP"
@@ -237,6 +367,7 @@ if command -v semanage >/dev/null; then semanage fcontext -l -C > "$BACKUP/selin
 if command -v getsebool >/dev/null; then getsebool httpd_can_network_connect > "$BACKUP/selinux-boolean.txt" 2>&1 || true; fi
 if command -v sysctl >/dev/null; then sysctl vm.overcommit_memory net.core.somaxconn vm.swappiness > "$BACKUP/sysctl-before.txt" 2>&1 || true; fi
 for u in laravel valkey laravel-monitor laravel-build mysql nginx; do getent passwd "$u" >> "$BACKUP/accounts.txt" || true; done
+fi
 
 stop_unit() {
     local unit=$1 loaded enabled state pid
@@ -251,7 +382,8 @@ stop_unit() {
     enabled=$(systemctl is-enabled "$unit" 2>/dev/null || true)
     case $enabled in enabled|linked) systemctl disable "$unit";; enabled-runtime|linked-runtime) systemctl disable --runtime "$unit";; esac
 }
-step 'Stopping timers, website, workers and databases for a cold backup'
+phase=stop-services
+if (( clean_reset )); then step 'Stopping timers, website, workers and databases for clean reset'; else step 'Stopping timers, website, workers and databases for a cold backup'; fi
 for u in "${timers[@]}" "${services[@]}"; do stop_unit "$u"; done
 if (( monitor )); then stop_unit system-laravelmonitoring.slice; fi
 # Catch separately started database processes before archiving their files.
@@ -259,6 +391,8 @@ if command -v pgrep >/dev/null; then
     for proc in mysqld valkey-server; do if pgrep -x "$proc" >/dev/null; then fail "Database process still running: $proc. Stop it safely before retrying."; fi; done
 fi
 
+phase=cold-archive
+if (( !clean_reset )); then
 # Deduplicate and omit children of already selected directories (no symlink
 # dereference). GNU tar preserves UID/GID, permissions, ACLs and xattrs.
 backup_paths=()
@@ -282,16 +416,22 @@ tar --list --gzip --file="$BACKUP/laravel.tar.gz.part" > "$BACKUP/archive-conten
 mv -- "$BACKUP/laravel.tar.gz.part" "$BACKUP/laravel.tar.gz"
 ( cd "$BACKUP"; sha256sum laravel.tar.gz > SHA256SUMS; sha256sum -c SHA256SUMS )
 printf 'Backup archive verified: %s/laravel.tar.gz\n' "$BACKUP"
+else
+    step 'Explicit clean reset: skipping new cold archive'
+fi
 # Save only flags, not shell code or secrets; never source this file.
 [[ ! -L $STATE/uninstall-components ]] || fail 'Unexpected symlink for module marker.'
 printf 'monitor=%s\ncrowd=%s\n' "$monitor" "$crowd" > "$STATE/uninstall-components"
 
 # Remove packages before deleting directories. Do not auto-accept an enlarged
 # dependency transaction unless the caller explicitly requested --yes.
+phase=certificate
 if (( purge_cert )) && [[ -e /etc/letsencrypt/renewal/$DOMAIN.conf ]]; then
     step 'Deleting only the named local Certbot certificate (not revoking it)'
     certbot delete --cert-name "$DOMAIN" --non-interactive
+    if any_exists "/etc/letsencrypt/live/$DOMAIN" "/etc/letsencrypt/archive/$DOMAIN" "/etc/letsencrypt/renewal/$DOMAIN.conf"; then fail 'Certificate lineage remains after Certbot deletion.'; fi
 fi
+phase=packages
 if (( ${#packages[@]} )); then
     step 'Removing selected RPM packages (review the DNF transaction)'
     flags=(--setopt=clean_requirements_on_remove=False)
@@ -300,6 +440,7 @@ if (( ${#packages[@]} )); then
     for p in "${packages[@]}"; do if rpm -q "$p" >/dev/null 2>&1; then fail "RPM remains installed: $p. No explicit data purge performed."; fi; done
 fi
 
+phase=configuration
 step 'Removing installer-owned units, configuration files and source-built binaries'
 # Some optional packages may leave files behind after rpm removal.
 # No rm -rf glob. The only directory on this list is the private Cloudflare
@@ -323,7 +464,8 @@ if (( origin )); then
 fi
 
 if (( purge )); then
-    step 'Purging explicitly selected local data (backup already verified)'
+    phase=local-data
+    if (( clean_reset )); then step 'Purging explicitly selected local data (no new backup requested)'; else step 'Purging explicitly selected local data (backup already verified)'; fi
     # Recheck before data deletion; mounts can change since the initial plan.
     mounts=$(findmnt -rn -o TARGET) || fail 'Cannot inspect mountpoints.'
     for p in "${data[@]}" "$STATE"; do
@@ -351,16 +493,45 @@ if (( purge )); then
     if (( monitor )) && getent passwd laravel-monitor >/dev/null; then userdel laravel-monitor; fi
     for g in laravel laravel-build valkey laravel-logs; do if getent group "$g" >/dev/null; then groupdel "$g"; fi; done
     if (( monitor )) && getent group laravel-monitor >/dev/null; then groupdel laravel-monitor; fi
+    if (( clean_reset )); then
+        phase=backup-deletion
+        # Revalidate the disk and the originally approved targets; do not
+        # discover new deletion targets after confirmation.
+        check_reset_disk
+        for p in "${reset_targets[@]}"; do assert_reset_target "$p"; done
+        step 'Deleting approved old backup and recovery paths'
+        for p in "${reset_targets[@]}"; do
+            assert_reset_target "$p"
+            rm -rf --one-file-system -- "$p"
+            if exists "$p"; then fail "Reset target remains: $p"; fi
+        done
+        for p in "${data[@]}"; do if exists "$p"; then fail "Local purge target remains: $p"; fi; done
+        for u in laravel laravel-build valkey; do if getent passwd "$u" >/dev/null; then fail "Service account remains: $u"; fi; done
+    fi
     # Remove state last, so a failed run retains its ownership evidence.
     rm -rf --one-file-system -- "$STATE"
 fi
 
 step 'Uninstallation finished'
-printf 'Verified cold backup: %s/laravel.tar.gz\n' "$BACKUP"
-printf 'Verify again: (cd %q && sha256sum -c SHA256SUMS)\n' "$BACKUP"
-if (( purge )); then printf 'Explicit local data purge completed. Backup remains; deletion is not a secure disk erase.\n'; else printf 'Data-preserving mode: no explicit data deletion. RPM uninstall scripts can change package-owned paths; restore from the archive if needed. Retained state prevents rerunning the fresh-host installer.\n'; fi
+if (( clean_reset )); then
+    printf 'Explicit clean reset completed. No new archive was created. Selected backups removed.\n'
+else
+    printf 'Verified cold backup: %s/laravel.tar.gz\n' "$BACKUP"
+    printf 'Verify again: (cd %q && sha256sum -c SHA256SUMS)\n' "$BACKUP"
+fi
+if (( purge && !clean_reset )); then printf 'Explicit local data purge completed. Backup remains; deletion is not a secure disk erase.\n'; elif (( !purge )); then printf 'Data-preserving mode: no explicit data deletion. RPM uninstall scripts can change package-owned paths; restore from the archive if needed. Retained state prevents rerunning the fresh-host installer.\n'; fi
 warn 'No original OS rollback: firewalld rules (including HTTP/HTTPS), SSH, SELinux boolean, repo/module changes, OS upgrades and live sysctl values are not automatically reverted. Review them manually. Reboot may reset the removed sysctl override.'
 warn 'No external changes: remove or repoint Cloudflare DNS/proxy records, revoke unused scoped tokens, and review provider firewall rules yourself.'
 if (( !purge_cert )); then warn 'Local TLS certificate and copied Cloudflare DNS credentials retained; v1 renewal timer removed. Configure another renewal method or clean them up manually.'; fi
-printf 'Restic repository and password file were intentionally retained. See README for staged recovery.\n'
+if (( !clean_reset )); then
+    printf 'Restic repository and password file were intentionally retained. See README for staged recovery.\n'
+else
+    phase=post-reset-preflight
+    step 'Checking readiness for a fresh application-stack installation'
+    if BACKUP_ENABLED=1 bash "$SCRIPT_DIR/preflight.sh" --check; then
+        printf 'Clean reset: preflight passed. Ready for a new application-stack installation after external checks.\n'
+    else
+        fail 'Reset completed, but preflight found remaining blockers/review items. Inspect output; do not reinstall yet.'
+    fi
+fi
 printf 'A snapshot restore or fresh OS image is the reliable way to return to a completely clean pre-install state.\n'

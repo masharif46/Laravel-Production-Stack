@@ -1,5 +1,11 @@
 # Validation record — Laravel Production Stack
 
+## v1.2.5 clean-reset regression record (2026-12-15)
+
+- The operator's v1.2.4 full purge and separate backup cleanup reported zero preflight blockers; this is real operator evidence for the previous manual workflow, not a live test of v1.2.5.
+- All 64 local Python tests passed (48 inherited tests and 16 new clean-reset tests). The new tests execute the uninstaller in a redirected temporary fixture with mocked systemd, DNF, RPM, Certbot, SELinux, mount and account commands. They cover dry-run and confirmation safety, correct cleanup without new archive, preservation of unrelated files, disk UUID mismatch/missing mount, partial state and explicit UUID, nested mount/symlink rejection, refusal of untrusted state and orphan certificates, exact certificate deletion, running database refusal, DNF failure, the original data-preserving archive path, and post-reset preflight failure reporting. No real host services or packages were removed.
+- Bash syntax/help/version checks passed, six Bash/eight Python/three PHP embedded checks and exact helper equality passed; workflow YAML and release checksums verified. No live EL10 clean reset, fresh installation, hosted CI/Gitleaks or ShellCheck was run. Verify on a disposable staging host before deployment.
+
 ## v1.2.4 local regression record (2026-12-15)
 
 - Verified Bash syntax and help/version commands, exact embedded backup/restore helper equality and all six Bash, eight top-level Python and three PHP heredoc checks. Local PHP 8.4.24 is not target PHP 8.5.

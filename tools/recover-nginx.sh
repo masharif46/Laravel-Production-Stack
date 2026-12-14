@@ -95,6 +95,6 @@ nginx_recovery_begin() {
     cp -p -- "$LOG" "$archive/laravel-install.log"
     cp -p -- "/etc/nginx/conf.d/$NGINX_RECOVERY_DEFAULT" /etc/php.d/99-laravel.ini "$archive/"
     cp -a -- /etc/systemd/system/nginx.service.d "$archive/nginx.service.d"
-    (umask 077; printf '1.2.4\n' > "$STATE/release"; printf '%s\n' "$archive" > "$STATE/nginx-recovery-started")
+    (umask 077; printf '1.2.5\n' > "$STATE/release"; printf '%s\n' "$archive" > "$STATE/nginx-recovery-started")
     printf 'Original state, log and modified configurations preserved at %s\n' "$archive"
 }

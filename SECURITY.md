@@ -2,7 +2,7 @@
 
 ## Scope
 
-Laravel Production Stack v1.2.4 installs and configures root-level services on a dedicated AlmaLinux host. Review every script and deploy to an isolated staging VPS before production. No live production verification or ongoing maintenance commitment is implied by this release. Review upstream security advisories and patch installed dependencies regularly, especially source-built Valkey.
+Laravel Production Stack v1.2.5 installs and configures root-level services on a dedicated AlmaLinux host. Review every script and deploy to an isolated staging VPS before production. No live production verification or ongoing maintenance commitment is implied by this release. Review upstream security advisories and patch installed dependencies regularly, especially source-built Valkey.
 
 ## Reporting vulnerabilities
 
@@ -21,3 +21,5 @@ See README.md for full configuration and deployment limitations.
 ## Repository checks
 
 CI scans with Gitleaks and runs Bash/embedded syntax checks. ShellCheck errors block CI; warnings remain advisory. Enable GitHub Secret Protection/push protection and Dependabot separately where available. These checks do not establish absence of vulnerabilities. If a secret is discovered, revoke or rotate it immediately; deleting it from Git alone is not enough. Review [release setup](docs/RELEASE.md).
+
+The explicit `--clean-reset` uninstall mode permanently discards selected local data and backups without creating a new archive. Use only for disposable dedicated hosts after reviewing the read-only plan. It requires the full deletion phrase even with `--yes` and refuses mismatched backup UUIDs, unsafe targets and missing trusted state. It is not secure disk erasure or OS rollback.
